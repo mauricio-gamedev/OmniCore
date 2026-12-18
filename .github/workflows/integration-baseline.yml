@@ -1,0 +1,194 @@
+name: OmniCore Integration Baseline
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "integration/multi-system-baseline"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: omnicore-integration-baseline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baseline-ps1:
+    name: Build and protect PS1 baseline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout integration branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify integration origin and protected PS1 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASELINE=fb059ac2959558498642ca3bbe09bd00a2f0138f
+          git cat-file -e "$BASELINE^{commit}"
+          git merge-base --is-ancestor "$BASELINE" HEAD
+
+          # Phase 0 must not modify the PS1 implementation inherited from main.
+          git diff --exit-code "$BASELINE" -- \
+            app/src/main/cpp/CMakeLists.txt \
+            app/src/main/cpp/libretro_abi.h \
+            app/src/main/cpp/libretro_host.h \
+            app/src/main/cpp/libretro_host_v7.cpp \
+            app/src/main/cpp/native_bridge.cpp \
+            app/src/main/cpp/gl_presenter.cpp \
+            app/src/main/java/com/omnicore/emulator/core/ps1 \
+            app/src/main/java/com/omnicore/emulator/emulation/EmulationActivity.kt \
+            app/src/main/java/com/omnicore/emulator/settings/Ps1Settings.kt \
+            app/src/main/java/com/omnicore/emulator/settings/InputSettings.kt \
+            app/src/main/java/com/omnicore/emulator/storage/Ps1BiosHealth.kt \
+            app/src/main/java/com/omnicore/emulator/storage/Ps1Files.kt \
+            app/src/main/java/com/omnicore/emulator/storage/SafGameSource.kt
+
+          grep -Fq 'versionCode = 15' app/build.gradle.kts
+          grep -Fq 'versionName = "0.9.4"' app/build.gradle.kts
+          grep -Fq 'da2cb8ecd17fd0932ab6d94774c0522beebce6e3' tools/fetch_ps1_core.sh
+          echo "PS1_BASELINE_PROTECTED_OK"
+
+      - name: Provision Android SDK, NDK and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [[ -z "$SDK_ROOT" || ! -d "$SDK_ROOT" ]]; then
+            echo "Android SDK root is unavailable on this runner." >&2
+            exit 1
+          fi
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            echo "sdkmanager not found: $SDKMANAGER" >&2
+            exit 1
+          fi
+
+          install_sdk_package() {
+            local package="$1"
+            local target_dir="$2"
+            if [[ -d "$target_dir" ]]; then
+              echo "Already installed: $package"
+              return 0
+            fi
+
+            # sdkmanager can succeed while the 'yes' producer receives SIGPIPE.
+            # Inspect sdkmanager's status without letting pipefail mask it.
+            set +o pipefail
+            local status=0
+            if yes | "$SDKMANAGER" "$package"; then
+              status=0
+            else
+              status=$?
+            fi
+            set -o pipefail
+
+            if (( status != 0 )); then
+              echo "sdkmanager failed for $package (status $status)" >&2
+              return "$status"
+            fi
+            if [[ ! -d "$target_dir" ]]; then
+              echo "sdkmanager reported success but $target_dir is missing" >&2
+              return 1
+            fi
+          }
+
+          NDK="$ANDROID_SDK_ROOT/ndk/28.2.13676358"
+          install_sdk_package 'platforms;android-36' "$ANDROID_SDK_ROOT/platforms/android-36"
+          install_sdk_package 'build-tools;36.0.0' "$ANDROID_SDK_ROOT/build-tools/36.0.0"
+          install_sdk_package 'ndk;28.2.13676358' "$NDK"
+          install_sdk_package 'cmake;3.31.5' "$ANDROID_SDK_ROOT/cmake/3.31.5"
+
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
+
+          test -d "$ANDROID_SDK_ROOT/platforms/android-36"
+          test -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt"
+          test -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/zipalign"
+          test -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          test -x "$NDK/ndk-build"
+          test -x "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          test -x "$ANDROID_SDK_ROOT/cmake/3.31.5/bin/cmake"
+
+          java -version
+          gradle --version
+          echo "ANDROID_TOOLCHAIN_READY"
+
+      - name: Fetch pinned PCSX-ReARMed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x tools/fetch_ps1_core.sh tools/build_ps1_core_android.sh
+          ./tools/fetch_ps1_core.sh
+          git -C third_party/pcsx_rearmed rev-parse HEAD
+          test "$(git -C third_party/pcsx_rearmed rev-parse HEAD)" = "da2cb8ecd17fd0932ab6d94774c0522beebce6e3"
+
+      - name: Build PS1 native core for Android ABIs
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./tools/build_ps1_core_android.sh
+          test -s app/src/main/jniLibs/arm64-v8a/libpcsx_rearmed_libretro.so
+          test -s app/src/main/jniLibs/armeabi-v7a/libpcsx_rearmed_libretro.so
+
+      - name: Build OmniCore debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle :app:assembleDebug --stacktrace --no-daemon
+          test -s app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Verify APK identity and native 16 KB compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          BUILD_TOOLS="$ANDROID_SDK_ROOT/build-tools/36.0.0"
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CHECK_DIR="build/apk-alignment-check"
+
+          BADGING="$("$BUILD_TOOLS/aapt" dump badging "$APK")"
+          grep -Fq "package: name='com.omnicore.emulator' versionCode='15' versionName='0.9.4'" <<< "$BADGING"
+
+          rm -rf "$CHECK_DIR"
+          mkdir -p "$CHECK_DIR"
+          unzip -q "$APK" -d "$CHECK_DIR"
+          test -s "$CHECK_DIR/lib/arm64-v8a/libpcsx_rearmed_libretro.so"
+          test -s "$CHECK_DIR/lib/armeabi-v7a/libpcsx_rearmed_libretro.so"
+
+          SO_COUNT=0
+          while IFS= read -r -d '' SO; do
+            SO_COUNT=$((SO_COUNT + 1))
+            while IFS= read -r LOAD_LINE; do
+              ALIGN_HEX="$(awk '{print $NF}' <<< "$LOAD_LINE")"
+              [[ "$ALIGN_HEX" =~ ^0x[0-9A-Fa-f]+$ ]]
+              (( ALIGN_HEX >= 0x4000 )) || {
+                echo "LOAD segment below 16 KB alignment: $SO :: $LOAD_LINE" >&2
+                exit 1
+              }
+            done < <("$NDK_BIN/llvm-readelf" -lW "$SO" | grep -E '^[[:space:]]*LOAD[[:space:]]')
+          done < <(find "$CHECK_DIR/lib" -type f -name '*.so' -print0)
+
+          (( SO_COUNT > 0 ))
+          "$BUILD_TOOLS/zipalign" -v -c -P 16 4 "$APK"
+          echo "APK_IDENTITY_AND_16KB_OK"
+
+      - name: Upload non-release baseline artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: omnicore-integration-baseline-ps1
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            third_party/pcsx_rearmed
+          if-no-files-found: error
+          retention-days: 14
