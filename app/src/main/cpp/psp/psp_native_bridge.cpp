@@ -25,7 +25,7 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeHasCore(JNIEnv*, jobje
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeRuntimeInfo(JNIEnv* env, jobject) {
-    const std::string value = std::string("OmniCore PSP Runtime • PPSSPP libretro v1.20.4 • ") +
+    const std::string value = std::string("OmniCore PSP Runtime • PPSSPP libretro v2.0.2 • ") +
         (omnicore::psp::LibretroHost::instance().hasCore() ? "core ready" : "core missing");
     return env->NewStringUTF(value.c_str());
 }

@@ -26,14 +26,14 @@ OmniCore uses Mupen64Plus-Next as the Nintendo 64 backend.
 
 The Android N64 workflow fetches that exact revision, applies only the OmniCore Android packaging/build adjustments required for core coexistence and 16 KB ELF alignment, builds the ARM64 and ARMv7 shared libraries, and publishes the corresponding source archive beside applicable APKs.
 
-## PPSSPP — PlayStation Portable Alpha 1 backend
+## PPSSPP — PlayStation Portable backend
 
-OmniCore PSP Alpha 1 uses PPSSPP through its upstream libretro core, isolated behind the PSP-only native runtime and Android process.
+OmniCore PSP uses PPSSPP through its upstream libretro core, isolated behind the PSP-only native runtime and Android process.
 
 - Project: PPSSPP
 - Upstream: https://github.com/hrydgard/ppsspp
-- Pinned release: v1.20.4
-- Pinned commit: fa50bb1976065c4f8b1b47af227d367fe9771555
+- Pinned release: v2.0.2
+- Pinned commit: facf1f401c5fe1cf56c66463352c80ec1f2f7419
 - Upstream license: GNU GPL version 2 or later, as declared in LICENSE.TXT
 - Local license text: third_party/licenses/PPSSPP-LICENSE.TXT
 

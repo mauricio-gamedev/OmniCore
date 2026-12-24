@@ -6,7 +6,7 @@
 [![Stable DEV](https://img.shields.io/badge/stable%20DEV-0.9.4-57D8FF)](https://github.com/mauricio-gamedev/OmniCore/releases/tag/v0.9.4-dev)
 [![N64 Alpha](https://img.shields.io/badge/N64%20alpha-0.10.23%20Alpha%2024-9879FF)](https://github.com/mauricio-gamedev/OmniCore/releases/tag/v0.10.23-n64-alpha24)
 [![PS2 Alpha](https://img.shields.io/badge/PS2%20alpha-0.11.4%20Alpha%205-FF6A5F)](https://github.com/mauricio-gamedev/OmniCore/releases/tag/v0.11.4-ps2-alpha5)
-[![PSP Preview](https://img.shields.io/badge/PSP-Alpha%201-device%20test%20pending-F6C85F)](https://github.com/mauricio-gamedev/OmniCore/pull/1)
+[![PSP Preview](https://img.shields.io/badge/PSP-Alpha%202-PPSSPP%202.0.2-F6C85F)](https://github.com/mauricio-gamedev/OmniCore/pull/1)
 [![Native](https://img.shields.io/badge/native-16%20KB%20ready-3DDC84)](app/src/main/cpp/)
 [![Copyright](https://img.shields.io/badge/copyright-%C2%A9%202026%20%40mauricio--gamedev-6C63FF)](COPYRIGHT.md)
 
@@ -20,7 +20,7 @@ OmniCore is a **multi-system Android emulation hub**. Each console owns its runt
 | Stable DEV | **0.9.4** | PS1 gameplay, video, audio and controls device validated |
 | N64 maintenance | **0.10.23 Alpha 24** | Gameplay baseline protected; startup-only audio polish remains non-blocking |
 | PS2 device-test | **0.11.4 Alpha 5** | Corrective build published and CI validated; physical-device retest in progress |
-| PSP corrective candidate | **0.12.0 Alpha 1 preview** | Off-screen framebuffer + aspect-preserving presentation, smart profile, graphics/touch menus and content-based PSP import implemented; CI passed for the previous head, physical-device validation pending |
+| PSP candidate | **0.12.0 Alpha 2 preview** | PPSSPP core updated 1.20.4 → 2.0.2 on top of the device-validated Alpha 1 (off-screen framebuffer, smart profile, graphics/touch menus, content-based PSP import); Alpha 2 CI and physical-device validation pending |
 
 ### Latest milestone — PS2 Alpha 5 corrective build
 
@@ -56,11 +56,11 @@ Optimization is part of the PS2 architecture, not a late-stage add-on. SmartPerf
 
 Alpha 5 keeps the **1.0× minimum quality floor**, keeps cycle skipping disabled, and no longer changes the per-game renderer automatically on a later boot. Renderer changes remain explicit/user-controlled until a safer compatibility-aware policy is proven on hardware.
 
-### PSP Alpha 1 corrective candidate — image presentation + smart profile
+### PSP Alpha 2 candidate — PPSSPP 2.0.2 core update
 
-The first PSP preview booted games but rendered the frame as a small image near the lower-left corner. The PSP-owned native host now allocates a hardware framebuffer for PPSSPP and presents it through a lightweight GLES shader, centered and scaled to fit the available viewport while preserving the 480×272 aspect ratio. It does not crop or stretch the game image.
+Alpha 1 (PPSSPP v1.20.4) fixed PSP image presentation — PSP-owned hardware framebuffer, centered aspect-preserving GLES presentation, no crop or stretch — and was validated on physical hardware. Alpha 2 keeps that host unchanged in behavior and updates only the pinned PPSSPP libretro core to the upstream **v2.0.2** stable release. The standalone PPSSPP 2.0 firmware/XMB features are **not** included: OmniCore bundles no PSP firmware, and the PSP host still uses the OpenGL ES libretro context (Vulkan is not implemented or claimed). Save states created with the 1.20.4 core may not load on 2.0.2; keep a backup before testing.
 
-The launch profile is conservative: native 1× internal resolution on low-memory/thermally pressured devices, 2× only when total/available RAM and thermal state leave sufficient headroom. Frame skipping stays disabled, and quality-reducing options such as crop-to-16:9, skipped buffer effects and skipped GPU readbacks are disabled. These changes are implemented in code and CI passed for the previous branch head, but on-device image/depth behavior still requires physical validation; FPS gains are not claimed yet. PSP ISO/CSO games are also recognized in automatic library import by their ISO9660 `PSP_GAME`/`UMD_DATA.BIN` root markers (PBP remains an explicit Import-as-PSP choice, since the container is shared with PS1 classics). Vulkan is not implemented for PSP; the runtime uses OpenGL ES.
+The launch profile is conservative: native 1× internal resolution on low-memory/thermally pressured devices, 2× only when total/available RAM and thermal state leave sufficient headroom. Frame skipping stays disabled, and quality-reducing options such as crop-to-16:9, skipped buffer effects and skipped GPU readbacks are disabled. Alpha 2 still requires its own CI run and physical-device validation; FPS gains are not claimed from the core update alone. PSP ISO/CSO games are also recognized in automatic library import by their ISO9660 `PSP_GAME`/`UMD_DATA.BIN` root markers (PBP remains an explicit Import-as-PSP choice, since the container is shared with PS1 classics). Vulkan is not implemented for PSP; the runtime uses OpenGL ES.
 
 The PSP runtime remains isolated in process `:psp`. PS1, N64 and PS2 implementations are not being refactored. See [PSP corrective candidate notes](docs/PSP_ALPHA1.md) and [PR #1](https://github.com/mauricio-gamedev/OmniCore/pull/1).
 
@@ -122,7 +122,7 @@ The N64 maintenance channel preserves:
 | PlayStation 1 | PCSX-ReARMed / libretro | **Functional / device validated** |
 | Nintendo 64 | Mupen64Plus-Next / libretro | **Alpha 24 / maintenance** |
 | PlayStation 2 | Play! behind OmniCore `PS2Backend` | **0.11.4 Alpha 5 / active device testing** |
-| PSP | PPSSPP v1.20.4 / libretro | **Alpha 1 corrective candidate / device validation pending** |
+| PSP | PPSSPP v2.0.2 / libretro | **Alpha 2 candidate / CI and device validation pending** |
 | Wii / GameCube | Dolphin | Planned |
 | Nintendo Switch | Experimental backend evaluation | Long-term |
 

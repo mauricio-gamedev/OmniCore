@@ -15,7 +15,7 @@ class PSPCore : EmulatorCore {
         name = "PPSSPP",
         system = ConsoleSystem.PSP,
         state = CoreState.EXPERIMENTAL,
-        version = "pinned v1.20.4"
+        version = "pinned v2.0.2"
     )
 
     // Do not load PSP's native renderer in the library hub's main process.
