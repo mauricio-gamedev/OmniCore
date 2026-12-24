@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <chrono>
 #include <thread>
 #include <unordered_map>
 
@@ -24,6 +25,10 @@ struct RuntimeConfig {
     std::string systemDir;
     std::string saveDir;
     unsigned internalResolution = 1;
+    // User-selected PPSSPP libretro core options ("key=value" pairs),
+    // applied over the core defaults at registration time. Safety options
+    // (OpenGL backend, JIT, frame skip off) always win over this map.
+    std::unordered_map<std::string, std::string> coreOptions;
 };
 
 class LibretroHost final {
@@ -43,6 +48,14 @@ public:
 
     bool running() const { return running_.load(std::memory_order_acquire); }
     std::string lastMessage() const;
+    // Merges live core options and flags them for the core to re-read on
+    // the next retro_run (RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE).
+    // Restart-only and safety options are ignored here.
+    void updateCoreOptions(const std::unordered_map<std::string, std::string>& options);
+    // Real presented-FPS / frame-time summary since the previous call.
+    // Reading it resets the measurement window; cost is a few atomic
+    // exchanges, so polling it twice a second is effectively free.
+    std::string perfStats();
 
 private:
     struct Api {
@@ -159,6 +172,18 @@ private:
     StateRequest* pendingState_ = nullptr;
     std::mutex optionMutex_;
     std::unordered_map<std::string, std::string> options_;
+    std::atomic<bool> optionsUpdated_{false};
+
+    // Perf meter counters, written only by the emulation/audio threads
+    // with relaxed atomics (no allocation, no lock in the frame path).
+    std::atomic<std::uint64_t> perfFrames_{0};
+    std::atomic<std::uint64_t> perfWorkUs_{0};
+    std::atomic<std::uint64_t> perfWorstUs_{0};
+    std::atomic<std::uint64_t> perfLateFrames_{0};
+    std::atomic<std::uint64_t> audioUnderrunFrames_{0};
+    std::atomic<std::uint64_t> audioDroppedFrames_{0};
+    std::mutex perfMutex_;
+    std::chrono::steady_clock::time_point perfWindowStart_{};
 
     static LibretroHost* active_;
 };

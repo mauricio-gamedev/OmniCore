@@ -590,6 +590,8 @@ void LibretroHost::presentFrame() {
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &savedTexture0);
     GLint savedArrayBuffer = 0;
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &savedArrayBuffer);
+    GLint savedScissorBox[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_SCISSOR_BOX, savedScissorBox);
     GLint savedPositionAttrib = GL_FALSE;
     GLint savedTexCoordAttrib = GL_FALSE;
     glGetVertexAttribiv(
@@ -608,7 +610,6 @@ void LibretroHost::presentFrame() {
     glDisable(GL_SCISSOR_TEST);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
 
     const float sourceAspect =
         static_cast<float>(framebufferWidth_) / static_cast<float>(framebufferHeight_);
@@ -619,6 +620,33 @@ void LibretroHost::presentFrame() {
         scaleX = sourceAspect / surfaceAspect;
     } else {
         scaleY = surfaceAspect / sourceAspect;
+    }
+
+    // Clear only the letterbox bars. Clearing the whole surface and then
+    // drawing the game quad over the center writes most pixels twice per
+    // frame, which is pure fill-rate cost on a phone GPU.
+    if (scaleX < 1.0f || scaleY < 1.0f) {
+        glEnable(GL_SCISSOR_TEST);
+        if (scaleX < 1.0f) {
+            const GLsizei bar =
+                static_cast<GLsizei>((1.0f - scaleX) * 0.5f * surfaceWidth);
+            if (bar > 0) {
+                glScissor(0, 0, bar, surfaceHeight);
+                glClear(GL_COLOR_BUFFER_BIT);
+                glScissor(surfaceWidth - bar, 0, bar, surfaceHeight);
+                glClear(GL_COLOR_BUFFER_BIT);
+            }
+        } else {
+            const GLsizei bar =
+                static_cast<GLsizei>((1.0f - scaleY) * 0.5f * surfaceHeight);
+            if (bar > 0) {
+                glScissor(0, 0, surfaceWidth, bar);
+                glClear(GL_COLOR_BUFFER_BIT);
+                glScissor(0, surfaceHeight - bar, surfaceWidth, bar);
+                glClear(GL_COLOR_BUFFER_BIT);
+            }
+        }
+        glDisable(GL_SCISSOR_TEST);
     }
 
     const GLfloat vertices[] = {
@@ -661,6 +689,9 @@ void LibretroHost::presentFrame() {
     const auto restoreEnable = [](GLenum capability, GLboolean enabled) {
         if (enabled == GL_TRUE) glEnable(capability); else glDisable(capability);
     };
+    glScissor(
+        savedScissorBox[0], savedScissorBox[1],
+        savedScissorBox[2], savedScissorBox[3]);
     restoreEnable(GL_DEPTH_TEST, savedDepthTest);
     restoreEnable(GL_STENCIL_TEST, savedStencilTest);
     restoreEnable(GL_CULL_FACE, savedCullFace);
@@ -837,16 +868,40 @@ void LibretroHost::mixAudio(std::int16_t* destination, int32_t frames) {
     if (!destination || frames <= 0) return;
     auto read = audioRead_.load(std::memory_order_relaxed);
     const auto write = audioWrite_.load(std::memory_order_acquire);
-    for (int32_t frame = 0; frame < frames; ++frame) {
-        if (read != write) {
-            const std::size_t index = static_cast<std::size_t>(read % kAudioCapacityFrames) * 2;
-            destination[frame * 2] = audioRing_[index];
-            destination[frame * 2 + 1] = audioRing_[index + 1];
-            ++read;
-        } else {
-            destination[frame * 2] = 0;
-            destination[frame * 2 + 1] = 0;
-        }
+    std::uint32_t available = write - read;
+    // Drift bound: if the core produced audio faster than the device
+    // consumes it, stale samples would otherwise add up to ~0.7s of
+    // latency in this ring. The consumer owns the read cursor, so it
+    // can safely skip ahead to the newest ~93ms.
+    constexpr std::uint32_t kMaxBufferedFrames = 12288;
+    constexpr std::uint32_t kKeepFrames = 4096;
+    if (available > kMaxBufferedFrames) {
+        const std::uint32_t skipped = available - kKeepFrames;
+        audioDroppedFrames_.fetch_add(skipped, std::memory_order_relaxed);
+        read += skipped;
+        available = kKeepFrames;
+    }
+    const std::size_t wanted = static_cast<std::size_t>(frames);
+    const std::size_t copied = std::min<std::size_t>(wanted, available);
+    // Chunked copies (at most two spans) instead of a per-frame loop in
+    // the real-time AAudio callback.
+    std::size_t done = 0;
+    while (done < copied) {
+        const std::size_t index =
+            static_cast<std::size_t>(read & (kAudioCapacityFrames - 1));
+        const std::size_t span =
+            std::min(copied - done, kAudioCapacityFrames - index);
+        std::memcpy(
+            destination + done * 2, &audioRing_[index * 2],
+            span * 2 * sizeof(std::int16_t));
+        read += static_cast<std::uint32_t>(span);
+        done += span;
+    }
+    if (copied < wanted) {
+        std::memset(
+            destination + copied * 2, 0,
+            (wanted - copied) * 2 * sizeof(std::int16_t));
+        audioUnderrunFrames_.fetch_add(wanted - copied, std::memory_order_relaxed);
     }
     audioRead_.store(read, std::memory_order_release);
 }
@@ -855,14 +910,24 @@ std::size_t LibretroHost::pushAudio(const std::int16_t* samples, std::size_t fra
     if (!samples || frames == 0) return 0;
     auto write = audioWrite_.load(std::memory_order_relaxed);
     const auto read = audioRead_.load(std::memory_order_acquire);
-    std::size_t accepted = 0;
-    for (std::size_t frame = 0; frame < frames; ++frame) {
-        if (static_cast<std::uint32_t>(write - read) >= kAudioCapacityFrames) break;
-        const std::size_t index = static_cast<std::size_t>(write % kAudioCapacityFrames) * 2;
-        audioRing_[index] = samples[frame * 2];
-        audioRing_[index + 1] = samples[frame * 2 + 1];
-        ++write;
-        ++accepted;
+    const std::uint32_t used = write - read;
+    const std::size_t space =
+        used >= kAudioCapacityFrames ? 0 : kAudioCapacityFrames - used;
+    const std::size_t accepted = std::min(frames, space);
+    if (accepted < frames) {
+        audioDroppedFrames_.fetch_add(frames - accepted, std::memory_order_relaxed);
+    }
+    std::size_t done = 0;
+    while (done < accepted) {
+        const std::size_t index =
+            static_cast<std::size_t>(write & (kAudioCapacityFrames - 1));
+        const std::size_t span =
+            std::min(accepted - done, kAudioCapacityFrames - index);
+        std::memcpy(
+            &audioRing_[index * 2], samples + done * 2,
+            span * 2 * sizeof(std::int16_t));
+        write += static_cast<std::uint32_t>(span);
+        done += span;
     }
     audioWrite_.store(write, std::memory_order_release);
     return accepted;
@@ -893,7 +958,19 @@ void LibretroHost::registerOptions(const retro_variable* variables) {
         std::string selected = trim(choices.substr(0, separator));
         if (!selected.empty()) options_[variables[i].key] = selected;
     }
+    // User graphics/performance configuration (Phase 3 presets/Custom)
+    // overrides the core defaults registered above. Only options the
+    // core itself declared are accepted, so a stale or unknown key can
+    // never reach PPSSPP.
+    for (const auto& [key, value] : config_.coreOptions) {
+        if (options_.find(key) != options_.end() && !value.empty()) {
+            options_[key] = value;
+        }
+    }
     const unsigned scale = std::clamp(config_.internalResolution, 1u, 2u);
+    // Safety options always win over user configuration: this host is
+    // OpenGL ES only, frame skip must never inflate FPS, and the
+    // presenter owns the final aspect-correct image.
     options_["ppsspp_backend"] = "opengl";
     options_["ppsspp_cpu_core"] = "JIT";
     options_["ppsspp_internal_resolution"] =
@@ -902,11 +979,70 @@ void LibretroHost::registerOptions(const retro_variable* variables) {
     options_["ppsspp_frameskip"] = "disabled";
     options_["ppsspp_auto_frameskip"] = "disabled";
     options_["ppsspp_cropto16x9"] = "disabled";
-    options_["ppsspp_cache_iso"] = "disabled";
-    options_["ppsspp_skip_buffer_effects"] = "disabled";
-    options_["ppsspp_skip_gpu_readbacks"] = "disabled";
     // PPSSPP 2.0 removed the ppsspp_lazy_texture_caching and
     // ppsspp_gpu_hardware_transform libretro options; do not set them.
+}
+
+void LibretroHost::updateCoreOptions(
+    const std::unordered_map<std::string, std::string>& options) {
+    // Options that only make sense at startup (the host framebuffer is
+    // sized by the internal resolution) or that are safety-critical are
+    // never applied live; the UI tells the user they need a restart.
+    static constexpr const char* kRestartOnly[] = {
+        "ppsspp_backend", "ppsspp_cpu_core", "ppsspp_internal_resolution",
+        "ppsspp_software_rendering", "ppsspp_frameskip",
+        "ppsspp_auto_frameskip", "ppsspp_cropto16x9",
+        "ppsspp_inflight_frames", "ppsspp_cache_iso", "ppsspp_fast_memory",
+        "ppsspp_io_timing_method",
+    };
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(optionMutex_);
+        for (const auto& [key, value] : options) {
+            if (value.empty() || options_.find(key) == options_.end()) continue;
+            bool restartOnly = false;
+            for (const char* blocked : kRestartOnly) {
+                if (key == blocked) { restartOnly = true; break; }
+            }
+            if (restartOnly || options_[key] == value) continue;
+            options_[key] = value;
+            changed = true;
+        }
+    }
+    if (changed) optionsUpdated_.store(true, std::memory_order_release);
+}
+
+std::string LibretroHost::perfStats() {
+    const auto now = std::chrono::steady_clock::now();
+    double elapsedSeconds = 0.0;
+    {
+        std::lock_guard<std::mutex> lock(perfMutex_);
+        if (perfWindowStart_.time_since_epoch().count() != 0) {
+            elapsedSeconds =
+                std::chrono::duration<double>(now - perfWindowStart_).count();
+        }
+        perfWindowStart_ = now;
+    }
+    const std::uint64_t frames = perfFrames_.exchange(0, std::memory_order_relaxed);
+    const std::uint64_t workUs = perfWorkUs_.exchange(0, std::memory_order_relaxed);
+    const std::uint64_t worstUs = perfWorstUs_.exchange(0, std::memory_order_relaxed);
+    const std::uint64_t late = perfLateFrames_.exchange(0, std::memory_order_relaxed);
+    const std::uint64_t underrun =
+        audioUnderrunFrames_.exchange(0, std::memory_order_relaxed);
+    const std::uint64_t dropped =
+        audioDroppedFrames_.exchange(0, std::memory_order_relaxed);
+    if (frames == 0 || elapsedSeconds <= 0.0) return "medindo…";
+    char buffer[192]{};
+    std::snprintf(
+        buffer, sizeof(buffer),
+        "%.1f FPS • frame %.1fms (pior %.1f) • quedas %llu • áudio -%llu/+%llu",
+        static_cast<double>(frames) / elapsedSeconds,
+        static_cast<double>(workUs) / static_cast<double>(frames) / 1000.0,
+        static_cast<double>(worstUs) / 1000.0,
+        static_cast<unsigned long long>(late),
+        static_cast<unsigned long long>(underrun),
+        static_cast<unsigned long long>(dropped));
+    return buffer;
 }
 
 const char* LibretroHost::optionValue(const char* key) {
@@ -978,7 +1114,11 @@ bool LibretroHost::environment(unsigned cmd, void* data) {
             return true;
         case kGetVariableUpdateCommand:
             if (!data) return false;
-            *static_cast<bool*>(data) = false;
+            // PPSSPP re-reads its core options in retro_run when this
+            // reports true once, which is how graphics settings apply
+            // live without restarting the game.
+            *static_cast<bool*>(data) =
+                optionsUpdated_.exchange(false, std::memory_order_acq_rel);
             return true;
         case kGetLanguageCommand:
             if (!data) return false;
@@ -1119,13 +1259,17 @@ void LibretroHost::run() {
         markStartup(true, "PPSSPP carregado • iniciando o jogo");
         {
             auto nextFrame = std::chrono::steady_clock::now();
+            auto previousFrameStart = nextFrame;
+            bool havePreviousFrame = false;
             while (!stopRequested_.load(std::memory_order_acquire)) {
                 processStateRequests();
                 if (paused_.load(std::memory_order_acquire)) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(8));
                     nextFrame = std::chrono::steady_clock::now();
+                    havePreviousFrame = false;
                     continue;
                 }
+                const auto frameStart = std::chrono::steady_clock::now();
                 glBindFramebuffer(GL_FRAMEBUFFER, coreFramebuffer_);
                 glViewport(0, 0, static_cast<GLsizei>(framebufferWidth_),
                     static_cast<GLsizei>(framebufferHeight_));
@@ -1137,6 +1281,38 @@ void LibretroHost::run() {
                         setMessage("A superfície gráfica do PSP foi perdida.");
                         break;
                     }
+                }
+                {
+                    // Perf meter: real presented frames and the work time
+                    // (retro_run + present + swap). Relaxed atomics only,
+                    // no allocation or locking in the frame path.
+                    const auto workEnd = std::chrono::steady_clock::now();
+                    const std::uint64_t workUs = static_cast<std::uint64_t>(
+                        std::chrono::duration_cast<std::chrono::microseconds>(
+                            workEnd - frameStart).count());
+                    perfFrames_.fetch_add(1, std::memory_order_relaxed);
+                    perfWorkUs_.fetch_add(workUs, std::memory_order_relaxed);
+                    std::uint64_t worst =
+                        perfWorstUs_.load(std::memory_order_relaxed);
+                    while (workUs > worst &&
+                           !perfWorstUs_.compare_exchange_weak(
+                               worst, workUs, std::memory_order_relaxed)) {
+                    }
+                    if (havePreviousFrame) {
+                        const double intervalMs =
+                            std::chrono::duration<double, std::milli>(
+                                frameStart - previousFrameStart).count();
+                        const double periodMs =
+                            1000.0 / std::clamp(
+                                targetFps_.load(std::memory_order_acquire),
+                                20.0, 240.0);
+                        if (intervalMs > periodMs * 1.5) {
+                            perfLateFrames_.fetch_add(
+                                1, std::memory_order_relaxed);
+                        }
+                    }
+                    previousFrameStart = frameStart;
+                    havePreviousFrame = true;
                 }
                 const double fps = std::clamp(targetFps_.load(std::memory_order_acquire), 20.0, 240.0);
                 const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -1226,7 +1402,10 @@ abi::retro_proc_address_t LibretroHost::procAddressCallback(const char* symbol) 
 }
 
 void LibretroHost::logCallback(enum retro_log_level level, const char* format, ...) {
-    if (!format) return;
+    // Debug lines can arrive many times per frame; formatting and
+    // writing them to logcat is measurable CPU/battery cost with no
+    // user value in a release build. Warnings and errors still pass.
+    if (!format || level == RETRO_LOG_DEBUG) return;
     char buffer[2048]{};
     va_list args;
     va_start(args, format);

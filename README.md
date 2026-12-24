@@ -20,7 +20,7 @@ OmniCore is a **multi-system Android emulation hub**. Each console owns its runt
 | Stable DEV | **0.9.4** | PS1 gameplay, video, audio and controls device validated |
 | N64 maintenance | **0.10.23 Alpha 24** | Gameplay baseline protected; startup-only audio polish remains non-blocking |
 | PS2 device-test | **0.11.4 Alpha 5** | Corrective build published and CI validated; physical-device retest in progress |
-| PSP candidate | **0.12.0 Alpha 4 preview** | PPSSPP 2.0.2 core (Alpha 2, device-tested) plus Phase 2 savestate slots (device-validated) and Phase 2.1 comfort-redesigned touch controls (floating analog stick, dp-sized buttons in thumb arcs, hysteresis multitouch); Alpha 4 CI and physical-device comfort validation pending |
+| PSP candidate | **0.12.0 Alpha 5 preview** | PPSSPP 2.0.2 core (Alpha 2, device-tested) plus Phase 2 savestate slots (device-validated) and Phase 2.1 comfort-redesigned touch controls (floating analog stick, dp-sized buttons in thumb arcs, hysteresis multitouch); Alpha 4 controls device-approved; Alpha 5 adds the PSP configuration system (presets + real PPSSPP core options, live-applied where the core supports it), a real-FPS perf meter and host optimizations (letterbox-only clear, chunked audio copies with drift bound, input dedupe); Alpha 5 CI/device validation pending |
 
 ### Latest milestone — PS2 Alpha 5 corrective build
 
