@@ -4,158 +4,474 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.util.SparseIntArray
 import android.view.MotionEvent
 import android.view.View
 import com.omnicore.emulator.core.psp.PSPNativeBridge
 import com.omnicore.emulator.settings.PSPSettings
 import kotlin.math.min
+import kotlin.math.sqrt
 
-/** Lightweight PSP-specific multitouch layout; ids match upstream PPSSPP libretro mapping. */
+/**
+ * Clean, fully customizable PSP touch controls.
+ *
+ * Every control (buttons + analog stick) can be dragged to a new position,
+ * resized, given its own opacity and hidden, from the in-game edit mode.
+ * The layout persists in PSP-only preferences and is reapplied on launch;
+ * the older global size/opacity/smart-opacity preferences remain the
+ * defaults for controls without individual overrides.
+ *
+ * Phase 2.1 comfort redesign: sizes are in dp (not fractions of the
+ * screen, which made face buttons ~44dp with overlapping touch targets),
+ * buttons sit inside the natural thumb arcs away from system-gesture
+ * edges, and the analog stick FLOATS by default — it spawns where the
+ * thumb lands in the left zone and its center follows the thumb past the
+ * rim, so input never drops when the thumb drifts. A fixed stick remains
+ * available in settings; the saved analog position is its anchor/ghost.
+ * Multitouch is tracked per pointer with hysteresis when sliding between
+ * buttons, and the touch path performs no allocations.
+ *
+ * Button ids match the upstream PPSSPP libretro mapping.
+ */
 class PSPGamepadOverlayView(context: Context) : View(context) {
-    private data class ButtonRegion(
-        val id: Int,
+
+    private class Control(
+        val key: String,
+        val id: Int, // retro pad id, or ANALOG_ID for the stick
         val label: String,
-        val nx: Float,
-        val ny: Float,
-        val factor: Float,
-        val accent: Int,
-        var x: Float = 0f,
-        var y: Float = 0f,
+        val defaultNx: Float,
+        val defaultNy: Float,
+        val baseRadiusDp: Float,
+        val accent: Int
+    ) {
+        var nx: Float = defaultNx
+        var ny: Float = defaultNy
+        var scale: Float = 1f
+        var opacity: Int = -1 // -1 inherits the global opacity
+        var visible: Boolean = true
+        var x: Float = 0f
+        var y: Float = 0f
         var radius: Float = 1f
-    )
+        val isAnalog: Boolean get() = id == ANALOG_ID
+    }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = resources.displayMetrics.density * 1.4f
+        strokeWidth = resources.displayMetrics.density * 1.3f
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
     }
-    private val analogFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(42, 134, 201, 255) }
+    private val analogFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val analogRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(185, 201, 226, 255)
         style = Paint.Style.STROKE
-        strokeWidth = resources.displayMetrics.density * 1.6f
+        strokeWidth = resources.displayMetrics.density * 1.5f
     }
-    private val analogKnobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(175, 229, 239, 255) }
+    private val analogKnobPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val editorTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = resources.displayMetrics.scaledDensity * 14f
+        isFakeBoldText = true
+        setShadowLayer(6f, 0f, 2f, Color.BLACK)
+    }
+    private val editorHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(220, 220, 232, 255)
+        textSize = resources.displayMetrics.scaledDensity * 12f
+        setShadowLayer(6f, 0f, 2f, Color.BLACK)
+    }
 
-    private val buttons = arrayOf(
-        ButtonRegion(4, "↑", 0.135f, 0.535f, 0.047f, COLOR_BLUE),
-        ButtonRegion(5, "↓", 0.135f, 0.685f, 0.047f, COLOR_BLUE),
-        ButtonRegion(6, "←", 0.075f, 0.610f, 0.047f, COLOR_BLUE),
-        ButtonRegion(7, "→", 0.195f, 0.610f, 0.047f, COLOR_BLUE),
-        ButtonRegion(10, "L", 0.105f, 0.105f, 0.041f, COLOR_BLUE),
-        ButtonRegion(11, "R", 0.895f, 0.105f, 0.041f, COLOR_BLUE),
-        ButtonRegion(9, "△", 0.865f, 0.435f, 0.050f, COLOR_GREEN),
-        ButtonRegion(1, "□", 0.805f, 0.555f, 0.050f, COLOR_PURPLE),
-        ButtonRegion(8, "○", 0.925f, 0.555f, 0.050f, COLOR_RED),
-        ButtonRegion(0, "✕", 0.865f, 0.675f, 0.050f, COLOR_BLUE),
-        ButtonRegion(2, "SELECT", 0.435f, 0.895f, 0.032f, COLOR_MUTED),
-        ButtonRegion(3, "START", 0.565f, 0.895f, 0.032f, COLOR_MUTED)
+    // Ergonomic default (positions tuned for a ~800x400dp landscape phone):
+    // D-pad upper-left, analog anchor lower-left, face diamond centered in
+    // the right thumb arc (adjacent centers ~88dp apart, so enlarged touch
+    // targets do not overlap), L/R pulled in from the top corners, and
+    // Select/Start small at the bottom center. Radii are dp: face buttons
+    // 62dp across, D-pad 54dp, L/R 60dp, analog base 108dp.
+    private val controls = arrayOf(
+        Control("dpad_up", 4, "↑", 0.115f, 0.230f, 27f, COLOR_BLUE),
+        Control("dpad_down", 5, "↓", 0.115f, 0.530f, 27f, COLOR_BLUE),
+        Control("dpad_left", 6, "←", 0.045f, 0.380f, 27f, COLOR_BLUE),
+        Control("dpad_right", 7, "→", 0.185f, 0.380f, 27f, COLOR_BLUE),
+        Control("analog", ANALOG_ID, "ANALÓGICO", 0.145f, 0.800f, 54f, COLOR_BLUE),
+        Control("l", 10, "L", 0.100f, 0.140f, 30f, COLOR_BLUE),
+        Control("r", 11, "R", 0.900f, 0.140f, 30f, COLOR_BLUE),
+        Control("triangle", 9, "△", 0.845f, 0.545f, 31f, COLOR_GREEN),
+        Control("square", 1, "□", 0.767f, 0.700f, 31f, COLOR_PURPLE),
+        Control("circle", 8, "○", 0.923f, 0.700f, 31f, COLOR_RED),
+        Control("cross", 0, "✕", 0.845f, 0.855f, 31f, COLOR_BLUE),
+        Control("select", 2, "SELECT", 0.440f, 0.925f, 22f, COLOR_MUTED),
+        Control("start", 3, "START", 0.560f, 0.925f, 22f, COLOR_MUTED)
     )
+    private val analogControl: Control get() = controls.first { it.isAnalog }
 
     private val pointerButtons = SparseIntArray()
     private val pressedIds = HashSet<Int>()
     private var activeUntilMs = 0L
-    private var analogCenterX = 0f
-    private var analogCenterY = 0f
-    private var analogRadius = 1f
     private var analogX = 0f
     private var analogY = 0f
     private var analogPointerId = INVALID_POINTER
+    private var analogFloating = PSPSettings.analogFloating(context)
+    // Dynamic center of the floating stick while a thumb holds it.
+    private var analogCenterX = 0f
+    private var analogCenterY = 0f
+
     private var controlOpacity = PSPSettings.controlOpacity(context)
     private var controlSize = PSPSettings.controlSize(context) / 100f
     private var smartOpacity = PSPSettings.smartOpacity(context)
+    private var analogDeadzone = PSPSettings.analogDeadzone(context) / 100f
+    private var analogSensitivity = PSPSettings.analogSensitivity(context) / 100f
+    private var vibrationIntensity = PSPSettings.vibrationIntensity(context)
     private val smartDimRunnable = Runnable { invalidate() }
+
+    private var editMode = false
+    private var selectedKey: String? = null
+    private var editSnapshot: String? = null
+    private var dragPointerId = INVALID_POINTER
+    private var dragOffsetX = 0f
+    private var dragOffsetY = 0f
 
     init {
         isClickable = true
         isFocusable = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         setBackgroundColor(Color.TRANSPARENT)
+        decodeLayout(PSPSettings.controlLayout(context))
     }
+
+    // ---- layout persistence -------------------------------------------------
+
+    private fun encodeLayout(): String = controls.joinToString(";") { control ->
+        "${control.key}:${control.nx},${control.ny},${control.scale}," +
+            "${control.opacity},${if (control.visible) 1 else 0}"
+    }
+
+    private fun decodeLayout(encoded: String) {
+        if (encoded.isBlank()) return
+        val byKey = controls.associateBy { it.key }
+        encoded.split(';').forEach { entry ->
+            val parts = entry.split(':')
+            if (parts.size != 2) return@forEach
+            val control = byKey[parts[0]] ?: return@forEach
+            val values = parts[1].split(',')
+            if (values.size != 5) return@forEach
+            control.nx = values[0].toFloatOrNull()?.coerceIn(0.02f, 0.98f) ?: control.nx
+            control.ny = values[1].toFloatOrNull()?.coerceIn(0.03f, 0.97f) ?: control.ny
+            control.scale = values[2].toFloatOrNull()?.coerceIn(0.5f, 2f) ?: control.scale
+            control.opacity = values[3].toIntOrNull()?.let {
+                if (it < 0) -1 else it.coerceIn(20, 100)
+            } ?: control.opacity
+            control.visible = values[4] != "0"
+        }
+    }
+
+    private fun persistLayout() {
+        PSPSettings.saveControlLayout(context, encodeLayout())
+    }
+
+    private fun applyPresetPositions(preset: String) {
+        controls.forEach { control ->
+            control.nx = control.defaultNx
+            control.ny = control.defaultNy
+            control.opacity = -1
+            control.visible = true
+            control.scale = when (preset) {
+                "compacto" -> 0.85f
+                "grande" -> 1.18f
+                else -> 1f
+            }
+        }
+        if (preset == "compacto") {
+            // Pull the clusters toward the corners to free the center.
+            controls.forEach { control ->
+                control.nx = if (control.nx < 0.5f) control.nx * 0.9f
+                    else 1f - (1f - control.nx) * 0.9f
+            }
+        }
+        layoutControls()
+        persistLayout()
+        PSPSettings.saveControlPreset(context, preset)
+        invalidate()
+    }
+
+    // ---- public API used by the activity ------------------------------------
+
+    fun applyControlSettings(opacity: Int, sizePercent: Int, intelligentOpacity: Boolean) {
+        controlOpacity = opacity.coerceIn(20, 100)
+        controlSize = sizePercent.coerceIn(70, 140) / 100f
+        smartOpacity = intelligentOpacity
+        analogDeadzone = PSPSettings.analogDeadzone(context) / 100f
+        analogSensitivity = PSPSettings.analogSensitivity(context) / 100f
+        vibrationIntensity = PSPSettings.vibrationIntensity(context)
+        analogFloating = PSPSettings.analogFloating(context)
+        layoutControls()
+        invalidate()
+    }
+
+    fun isEditMode(): Boolean = editMode
+
+    fun setEditMode(enabled: Boolean) {
+        if (editMode == enabled) return
+        editMode = enabled
+        releaseAll()
+        if (enabled) {
+            editSnapshot = encodeLayout()
+        } else {
+            editSnapshot = null
+            selectedKey = null
+            dragPointerId = INVALID_POINTER
+        }
+        invalidate()
+    }
+
+    /** Leaves edit mode keeping the changes (already persisted while editing). */
+    fun finishEditMode() = setEditMode(false)
+
+    /** Leaves edit mode restoring the layout from before editing started. */
+    fun cancelEditMode() {
+        val snapshot = editSnapshot
+        if (snapshot != null) {
+            decodeLayout(snapshot)
+            persistLayout()
+            layoutControls()
+        }
+        setEditMode(false)
+    }
+
+    fun selectedControlLabel(): String? =
+        controls.firstOrNull { it.key == selectedKey }?.let { control ->
+            when {
+                control.isAnalog -> "Analógico"
+                control.label.length == 1 -> "Botão ${control.label}"
+                else -> control.label.lowercase().replaceFirstChar { it.uppercase() }
+            }
+        }
+
+    fun adjustSelectedScale(delta: Float): Boolean {
+        val control = controls.firstOrNull { it.key == selectedKey } ?: return false
+        control.scale = (control.scale + delta).coerceIn(0.5f, 2f)
+        layoutControls()
+        persistLayout()
+        invalidate()
+        return true
+    }
+
+    fun adjustSelectedOpacity(delta: Int): Boolean {
+        val control = controls.firstOrNull { it.key == selectedKey } ?: return false
+        val current = if (control.opacity < 0) controlOpacity else control.opacity
+        control.opacity = (current + delta).coerceIn(20, 100)
+        persistLayout()
+        invalidate()
+        return true
+    }
+
+    fun toggleSelectedVisible(): Boolean {
+        val control = controls.firstOrNull { it.key == selectedKey } ?: return false
+        control.visible = !control.visible
+        persistLayout()
+        invalidate()
+        return true
+    }
+
+    fun applyPreset(preset: String) = applyPresetPositions(preset)
+
+    fun resetLayout() {
+        PSPSettings.clearControlLayout(context)
+        applyPresetPositions("padrao")
+        selectedKey = null
+    }
+
+    // ---- geometry -------------------------------------------------------------
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w <= 0 || h <= 0) return
-        val short = min(w, h).toFloat().coerceAtLeast(1f)
-        analogCenterX = w * 0.205f
-        analogCenterY = h * 0.795f
-        analogRadius = short * 0.112f * controlSize
-        buttons.forEach { button ->
-            button.x = w * button.nx
-            button.y = h * button.ny
-            button.radius = short * button.factor * controlSize
-        }
+        layoutControls()
     }
+
+    private fun layoutControls() {
+        if (width <= 0 || height <= 0) return
+        val density = resources.displayMetrics.density
+        // dp sizes, gently shrunk on short screens so clusters still fit.
+        val shortDp = min(width, height) / density
+        val uiScale = (shortDp / 400f).coerceIn(0.78f, 1.1f)
+        controls.forEach { control ->
+            control.x = width * control.nx
+            control.y = height * control.ny
+            control.radius = control.baseRadiusDp * density * uiScale *
+                controlSize * control.scale
+        }
+        if (analogPointerId == INVALID_POINTER) {
+            analogCenterX = analogControl.x
+            analogCenterY = analogControl.y
+        }
+        updateGestureExclusion()
+    }
+
+    /** Keep Android edge gestures from stealing touches on the controls. */
+    private fun updateGestureExclusion() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val rects = ArrayList<Rect>(controls.size + 1)
+        controls.forEach { control ->
+            if (!control.visible) return@forEach
+            val r = (control.radius * TOUCH_TARGET_FACTOR).toInt()
+            rects += Rect(
+                (control.x - r).toInt().coerceAtLeast(0),
+                (control.y - r).toInt().coerceAtLeast(0),
+                (control.x + r).toInt().coerceAtMost(width),
+                (control.y + r).toInt().coerceAtMost(height)
+            )
+        }
+        // The whole floating-analog zone.
+        rects += Rect(0, (height * ANALOG_ZONE_TOP).toInt(),
+            (width * ANALOG_ZONE_RIGHT).toInt(), height)
+        systemGestureExclusionRects = rects
+    }
+
+    // ---- drawing --------------------------------------------------------------
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val active = SystemClock.uptimeMillis() <= activeUntilMs ||
             analogPointerId != INVALID_POINTER || pointerButtons.size() > 0
-        val configured = (controlOpacity * 2.55f).toInt().coerceIn(20, 255)
-        val alpha = if (smartOpacity && !active) (configured * 0.62f).toInt() else configured
-        drawAnalog(canvas, alpha)
-        buttons.forEach { drawButton(canvas, it, alpha) }
-    }
-
-    private fun drawAnalog(canvas: Canvas, alpha: Int) {
-        // The analog stick follows the same configured/smart opacity as the
-        // buttons; its base alphas are scaled instead of drawn at fixed values.
-        analogFillPaint.alpha = 42 * alpha / 255
-        analogRingPaint.alpha = 185 * alpha / 255
-        canvas.drawCircle(analogCenterX, analogCenterY, analogRadius, analogFillPaint)
-        canvas.drawCircle(analogCenterX, analogCenterY, analogRadius, analogRingPaint)
-        val knobX = analogCenterX + analogX * analogRadius * 0.68f
-        val knobY = analogCenterY + analogY * analogRadius * 0.68f
-        analogKnobPaint.alpha = 175 * alpha / 255
-        canvas.drawCircle(knobX, knobY, analogRadius * 0.36f, analogKnobPaint)
-    }
-
-    private fun drawButton(canvas: Canvas, button: ButtonRegion, alpha: Int) {
-        val isPressed = button.id in pressedIds
-        val radius = button.radius * if (isPressed) 1.05f else 1f
-        fillPaint.color = if (isPressed) {
-            Color.argb(218, Color.red(button.accent), Color.green(button.accent), Color.blue(button.accent))
-        } else {
-            Color.argb(alpha, 22, 29, 47)
+        controls.forEach { control ->
+            if (!control.visible && !editMode) return@forEach
+            val alpha = alphaFor(control, active)
+            if (control.isAnalog) drawAnalog(canvas, control, alpha)
+            else drawButton(canvas, control, alpha)
+            if (editMode && control.key == selectedKey) {
+                strokePaint.color = Color.argb(255, 255, 214, 90)
+                canvas.drawCircle(control.x, control.y, control.radius * 1.18f, strokePaint)
+            }
         }
-        canvas.drawCircle(button.x, button.y, radius, fillPaint)
-        strokePaint.color = Color.argb(
-            if (isPressed) 240 else alpha,
-            Color.red(button.accent), Color.green(button.accent), Color.blue(button.accent)
-        )
-        canvas.drawCircle(button.x, button.y, radius, strokePaint)
-        textPaint.alpha = if (isPressed) 255 else alpha
-        textPaint.textSize = (if (button.label.length == 1) radius * 0.83f else radius * 0.48f)
-            .coerceAtLeast(resources.displayMetrics.scaledDensity * 8f)
-        val baseline = button.y - (textPaint.ascent() + textPaint.descent()) / 2f
-        canvas.drawText(button.label, button.x, baseline, textPaint)
+        if (editMode) drawEditorBanner(canvas)
     }
+
+    private fun alphaFor(control: Control, active: Boolean): Int {
+        if (editMode) return if (control.visible) 235 else 90
+        val base = if (control.opacity < 0) controlOpacity else control.opacity
+        val configured = (base * 2.55f).toInt().coerceIn(20, 255)
+        return if (smartOpacity && !active) (configured * 0.55f).toInt() else configured
+    }
+
+    private fun drawEditorBanner(canvas: Canvas) {
+        val density = resources.displayMetrics.density
+        val selected = selectedControlLabel() ?: "toque em um controle para selecionar"
+        canvas.drawText("Editando controles — $selected", 20f * density, 34f * density, editorTextPaint)
+        canvas.drawText(
+            "Arraste para mover • use o menu ⋮ para tamanho, opacidade, ocultar e concluir",
+            20f * density, 56f * density, editorHintPaint
+        )
+    }
+
+    private fun drawAnalog(canvas: Canvas, control: Control, alpha: Int) {
+        val held = analogPointerId != INVALID_POINTER
+        // Floating stick: faint ghost at the anchor while idle, full stick
+        // under the thumb while held. Fixed stick: always at the anchor.
+        val centerX = if (held) analogCenterX else control.x
+        val centerY = if (held) analogCenterY else control.y
+        val effectiveAlpha = if (analogFloating && !held && !editMode) alpha * 45 / 100 else alpha
+        analogFillPaint.color = Color.argb(42 * effectiveAlpha / 255, 134, 201, 255)
+        analogRingPaint.color = Color.argb(185 * effectiveAlpha / 255, 201, 226, 255)
+        canvas.drawCircle(centerX, centerY, control.radius, analogFillPaint)
+        canvas.drawCircle(centerX, centerY, control.radius, analogRingPaint)
+        val travel = control.radius * ANALOG_TRAVEL_FACTOR
+        val knobX = centerX + analogX * travel
+        val knobY = centerY + analogY * travel
+        analogKnobPaint.color = Color.argb(200 * effectiveAlpha / 255, 229, 239, 255)
+        canvas.drawCircle(knobX, knobY, control.radius * 0.40f, analogKnobPaint)
+        if (editMode) {
+            textPaint.alpha = 235
+            textPaint.textSize = control.radius * 0.30f
+            val baseline = control.y - (textPaint.ascent() + textPaint.descent()) / 2f
+            canvas.drawText(control.label, control.x, baseline, textPaint)
+        }
+    }
+
+    private fun drawButton(canvas: Canvas, control: Control, alpha: Int) {
+        val isPressed = control.id in pressedIds
+        val radius = control.radius * if (isPressed) 1.12f else 1f
+        fillPaint.color = if (isPressed) {
+            Color.argb(215, Color.red(control.accent), Color.green(control.accent), Color.blue(control.accent))
+        } else {
+            Color.argb(alpha * 3 / 5, 18, 24, 40)
+        }
+        // L/R are wide pills: easier for index/thumb pads than small circles.
+        val isShoulder = control.key == "l" || control.key == "r"
+        if (isShoulder) {
+            val halfW = radius * 1.35f
+            val halfH = radius * 0.78f
+            canvas.drawRoundRect(
+                control.x - halfW, control.y - halfH,
+                control.x + halfW, control.y + halfH, halfH, halfH, fillPaint
+            )
+            strokePaint.color = Color.argb(
+                if (isPressed) 245 else alpha,
+                Color.red(control.accent), Color.green(control.accent), Color.blue(control.accent)
+            )
+            canvas.drawRoundRect(
+                control.x - halfW, control.y - halfH,
+                control.x + halfW, control.y + halfH, halfH, halfH, strokePaint
+            )
+        } else {
+            canvas.drawCircle(control.x, control.y, radius, fillPaint)
+            strokePaint.color = Color.argb(
+                if (isPressed) 245 else alpha,
+                Color.red(control.accent), Color.green(control.accent), Color.blue(control.accent)
+            )
+            canvas.drawCircle(control.x, control.y, radius, strokePaint)
+        }
+        textPaint.alpha = if (isPressed) 255 else alpha
+        textPaint.textSize = (if (control.label.length == 1) radius * 0.82f else radius * 0.46f)
+            .coerceAtLeast(resources.displayMetrics.scaledDensity * 8f)
+        val baseline = control.y - (textPaint.ascent() + textPaint.descent()) / 2f
+        canvas.drawText(control.label, control.x, baseline, textPaint)
+    }
+
+    // ---- touch ------------------------------------------------------------------
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (editMode) return onEditorTouch(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val index = event.actionIndex
                 val pointerId = event.getPointerId(index)
                 val x = event.getX(index)
                 val y = event.getY(index)
-                if (analogPointerId == INVALID_POINTER &&
-                    within(x, y, analogCenterX, analogCenterY, analogRadius * 1.45f)
-                ) {
-                    analogPointerId = pointerId
-                    updateAnalog(x, y)
-                } else {
-                    buttons.firstOrNull { within(x, y, it.x, it.y, it.radius * 1.55f) }
-                        ?.let { press(pointerId, it.id) }
+                parent?.requestDisallowInterceptTouchEvent(true)
+                val analog = analogControl
+                val button = nearestButton(x, y)
+                val inAnalogZone = x <= width * ANALOG_ZONE_RIGHT &&
+                    y >= height * ANALOG_ZONE_TOP
+                when {
+                    // Floating stick spawns under the thumb anywhere in the
+                    // left zone, unless the touch clearly lands on a button.
+                    analog.visible && analogFloating &&
+                        analogPointerId == INVALID_POINTER && inAnalogZone &&
+                        (button == null || distanceRatio(x, y, button) > 1.15f) -> {
+                        analogPointerId = pointerId
+                        analogCenterX = x.coerceIn(analog.radius * 0.6f, width - analog.radius * 0.6f)
+                        analogCenterY = y.coerceIn(analog.radius * 0.6f, height - analog.radius * 0.6f)
+                        updateAnalog(x, y)
+                    }
+                    analog.visible && !analogFloating &&
+                        analogPointerId == INVALID_POINTER &&
+                        within(x, y, analog.x, analog.y, analog.radius * 1.5f) -> {
+                        analogPointerId = pointerId
+                        analogCenterX = analog.x
+                        analogCenterY = analog.y
+                        updateAnalog(x, y)
+                    }
+                    button != null -> press(pointerId, button.id)
+                    // Track the finger anyway so sliding onto a button works.
+                    else -> pointerButtons.put(pointerId, NO_BUTTON)
                 }
-                activeUntilMs = SystemClock.uptimeMillis() + 1400L
-                scheduleSmartDim(1400L)
+                markActive(1400L)
                 invalidate()
                 return true
             }
@@ -163,6 +479,37 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
                 if (analogPointerId != INVALID_POINTER) {
                     val index = event.findPointerIndex(analogPointerId)
                     if (index >= 0) updateAnalog(event.getX(index), event.getY(index))
+                }
+                // Slide between buttons without lifting, with hysteresis so
+                // a thumb resting between two buttons does not flicker, and
+                // release when the finger slides off every button.
+                for (index in 0 until event.pointerCount) {
+                    val pointerId = event.getPointerId(index)
+                    if (pointerId == analogPointerId) continue
+                    val currentIndex = pointerButtons.indexOfKey(pointerId)
+                    if (currentIndex < 0) continue
+                    val currentId = pointerButtons.valueAt(currentIndex)
+                    val x = event.getX(index)
+                    val y = event.getY(index)
+                    val target = nearestButton(x, y)
+                    when {
+                        target == null -> {
+                            if (currentId != NO_BUTTON) {
+                                releaseButton(pointerId, currentId)
+                                pointerButtons.put(pointerId, NO_BUTTON)
+                            }
+                        }
+                        target.id == currentId -> Unit
+                        currentId == NO_BUTTON -> press(pointerId, target.id)
+                        else -> {
+                            val current = controls.firstOrNull { it.id == currentId }
+                            val currentRatio = current?.let { distanceRatio(x, y, it) } ?: 99f
+                            if (distanceRatio(x, y, target) < currentRatio - SLIDE_HYSTERESIS) {
+                                releaseButton(pointerId, currentId)
+                                press(pointerId, target.id)
+                            }
+                        }
+                    }
                 }
                 invalidate()
                 return true
@@ -173,11 +520,12 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
                     analogPointerId = INVALID_POINTER
                     analogX = 0f
                     analogY = 0f
+                    analogCenterX = analogControl.x
+                    analogCenterY = analogControl.y
                     PSPNativeBridge.setAnalog(0f, 0f)
                 }
                 release(pointerId)
-                activeUntilMs = SystemClock.uptimeMillis() + 900L
-                scheduleSmartDim(900L)
+                markActive(900L)
                 invalidate()
                 if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
                 return true
@@ -191,22 +539,89 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
         return true
     }
 
-    /**
-     * Smart opacity dims the controls after [delayMs] of inactivity, but a
-     * View only redraws when invalidated. Without this scheduled redraw the
-     * controls stayed bright until the next touch.
-     */
-    private fun scheduleSmartDim(delayMs: Long) {
-        removeCallbacks(smartDimRunnable)
-        if (smartOpacity) postDelayed(smartDimRunnable, delayMs + 20L)
+    private fun onEditorTouch(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val index = event.actionIndex
+                val x = event.getX(index)
+                val y = event.getY(index)
+                val target = nearestControl(x, y, includeHidden = true)
+                if (target != null) {
+                    selectedKey = target.key
+                    dragPointerId = event.getPointerId(index)
+                    dragOffsetX = target.x - x
+                    dragOffsetY = target.y - y
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragPointerId != INVALID_POINTER) {
+                    val index = event.findPointerIndex(dragPointerId)
+                    val control = controls.firstOrNull { it.key == selectedKey }
+                    if (index >= 0 && control != null && width > 0 && height > 0) {
+                        control.nx = ((event.getX(index) + dragOffsetX) / width)
+                            .coerceIn(0.02f, 0.98f)
+                        control.ny = ((event.getY(index) + dragOffsetY) / height)
+                            .coerceIn(0.03f, 0.97f)
+                        layoutControls()
+                    }
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                if (event.getPointerId(event.actionIndex) == dragPointerId) {
+                    dragPointerId = INVALID_POINTER
+                    persistLayout()
+                }
+                invalidate()
+                if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                dragPointerId = INVALID_POINTER
+                invalidate()
+                return true
+            }
+        }
+        return true
     }
 
-    fun applyControlSettings(opacity: Int, sizePercent: Int, intelligentOpacity: Boolean) {
-        controlOpacity = opacity.coerceIn(20, 100)
-        controlSize = sizePercent.coerceIn(70, 140) / 100f
-        smartOpacity = intelligentOpacity
-        onSizeChanged(width, height, width, height)
-        invalidate()
+    /** Nearest visible button whose enlarged touch target contains the
+     *  point. Allocation-free: this runs on every touch move. */
+    private fun nearestButton(x: Float, y: Float): Control? {
+        var best: Control? = null
+        var bestRatio = TOUCH_TARGET_FACTOR
+        for (control in controls) {
+            if (control.isAnalog || !control.visible) continue
+            val ratio = distanceRatio(x, y, control)
+            if (ratio <= bestRatio) {
+                bestRatio = ratio
+                best = control
+            }
+        }
+        return best
+    }
+
+    private fun nearestControl(x: Float, y: Float, includeHidden: Boolean): Control? {
+        var best: Control? = null
+        var bestRatio = TOUCH_TARGET_FACTOR
+        for (control in controls) {
+            if (!includeHidden && !control.visible) continue
+            val ratio = distanceRatio(x, y, control)
+            if (ratio <= bestRatio) {
+                bestRatio = ratio
+                best = control
+            }
+        }
+        return best
+    }
+
+    private fun distanceRatio(x: Float, y: Float, control: Control): Float {
+        val dx = x - control.x
+        val dy = y - control.y
+        return sqrt(dx * dx + dy * dy) / control.radius.coerceAtLeast(1f)
     }
 
     private fun within(x: Float, y: Float, centerX: Float, centerY: Float, radius: Float): Boolean {
@@ -215,21 +630,44 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
         return dx * dx + dy * dy <= radius * radius
     }
 
+    private fun markActive(delayMs: Long) {
+        activeUntilMs = SystemClock.uptimeMillis() + delayMs
+        removeCallbacks(smartDimRunnable)
+        if (smartOpacity) postDelayed(smartDimRunnable, delayMs + 20L)
+    }
+
     private fun updateAnalog(x: Float, y: Float) {
-        var dx = ((x - analogCenterX) / analogRadius).coerceIn(-1f, 1f)
-        var dy = ((y - analogCenterY) / analogRadius).coerceIn(-1f, 1f)
-        val magnitudeSquared = dx * dx + dy * dy
-        if (magnitudeSquared < ANALOG_DEADZONE * ANALOG_DEADZONE) {
-            dx = 0f
-            dy = 0f
-        } else if (magnitudeSquared > 1f) {
-            val magnitude = kotlin.math.sqrt(magnitudeSquared.toDouble()).toFloat()
-            dx /= magnitude
-            dy /= magnitude
+        val analog = analogControl
+        val travel = (analog.radius * ANALOG_TRAVEL_FACTOR).coerceAtLeast(1f)
+        var dx = x - analogCenterX
+        var dy = y - analogCenterY
+        var distance = sqrt(dx * dx + dy * dy)
+        if (analogFloating && distance > travel) {
+            // Dynamic recentering: the base follows the thumb so deflection
+            // stays at maximum instead of the input dropping out.
+            val excess = (distance - travel) / distance
+            analogCenterX = (analogCenterX + dx * excess)
+                .coerceIn(analog.radius * 0.6f, width - analog.radius * 0.6f)
+            analogCenterY = (analogCenterY + dy * excess)
+                .coerceIn(analog.radius * 0.6f, height - analog.radius * 0.6f)
+            dx = x - analogCenterX
+            dy = y - analogCenterY
+            distance = sqrt(dx * dx + dy * dy)
         }
-        analogX = dx
-        analogY = dy
-        PSPNativeBridge.setAnalog(dx, dy)
+        val magnitude = (distance / travel).coerceAtMost(1f)
+        if (magnitude <= analogDeadzone || distance < 0.5f) {
+            analogX = 0f
+            analogY = 0f
+        } else {
+            // Rescale past the deadzone, then a gentle response curve:
+            // fine control for small movements, full speed at the rim.
+            val linear = (magnitude - analogDeadzone) / (1f - analogDeadzone)
+            val curved = Math.pow(linear.toDouble(), ANALOG_CURVE).toFloat()
+            val scaled = (curved * analogSensitivity).coerceAtMost(1f)
+            analogX = dx / distance * scaled
+            analogY = dy / distance * scaled
+        }
+        PSPNativeBridge.setAnalog(analogX, analogY)
     }
 
     private fun press(pointerId: Int, buttonId: Int) {
@@ -238,6 +676,7 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
         if (!alreadyHeld) {
             pressedIds += buttonId
             PSPNativeBridge.setButton(buttonId, true)
+            vibrate()
         }
     }
 
@@ -246,7 +685,21 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
         if (index < 0) return
         val buttonId = pointerButtons.valueAt(index)
         pointerButtons.removeAt(index)
-        val stillHeld = (0 until pointerButtons.size()).any { pointerButtons.valueAt(it) == buttonId }
+        if (buttonId != NO_BUTTON) {
+            val stillHeld = (0 until pointerButtons.size())
+                .any { pointerButtons.valueAt(it) == buttonId }
+            if (!stillHeld) {
+                pressedIds -= buttonId
+                PSPNativeBridge.setButton(buttonId, false)
+            }
+        }
+    }
+
+    /** Releases a button but keeps tracking the finger for slide-in. */
+    private fun releaseButton(pointerId: Int, buttonId: Int) {
+        val stillHeld = (0 until pointerButtons.size()).any {
+            pointerButtons.keyAt(it) != pointerId && pointerButtons.valueAt(it) == buttonId
+        }
         if (!stillHeld) {
             pressedIds -= buttonId
             PSPNativeBridge.setButton(buttonId, false)
@@ -254,15 +707,33 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
     }
 
     fun releaseAll() {
-        val ids = (0 until pointerButtons.size()).map { pointerButtons.valueAt(it) }.toSet()
+        val ids = (0 until pointerButtons.size()).map { pointerButtons.valueAt(it) }
+            .filter { it != NO_BUTTON }.toSet()
         ids.forEach { PSPNativeBridge.setButton(it, false) }
         pointerButtons.clear()
         pressedIds.clear()
         analogPointerId = INVALID_POINTER
         analogX = 0f
         analogY = 0f
+        analogCenterX = analogControl.x
+        analogCenterY = analogControl.y
         PSPNativeBridge.setAnalog(0f, 0f)
         invalidate()
+    }
+
+    private fun vibrate() {
+        if (vibrationIntensity <= 0) return
+        val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+        if (!vibrator.hasVibrator()) return
+        val amplitude = (vibrationIntensity * 2.55f).toInt().coerceIn(1, 255)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(12L, amplitude))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(12L)
+            }
+        }
     }
 
     override fun performClick(): Boolean {
@@ -278,7 +749,16 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
 
     private companion object {
         const val INVALID_POINTER = -1
-        const val ANALOG_DEADZONE = 0.10f
+        const val ANALOG_ID = -2
+        const val TOUCH_TARGET_FACTOR = 1.30f
+        const val NO_BUTTON = -3
+        const val SLIDE_HYSTERESIS = 0.18f
+        // Floating analog spawn zone: left 44% of the screen, below 58%
+        // height — where the left thumb rests, clear of the D-pad.
+        const val ANALOG_ZONE_RIGHT = 0.44f
+        const val ANALOG_ZONE_TOP = 0.58f
+        const val ANALOG_TRAVEL_FACTOR = 0.72f
+        const val ANALOG_CURVE = 1.35
         const val COLOR_BLUE = 0xFF84C8FF.toInt()
         const val COLOR_GREEN = 0xFF5FD29F.toInt()
         const val COLOR_PURPLE = 0xFFB495FF.toInt()

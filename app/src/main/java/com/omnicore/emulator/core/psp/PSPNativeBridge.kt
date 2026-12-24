@@ -49,6 +49,18 @@ object PSPNativeBridge {
         if (runtimeLoaded) runCatching { nativeStop() }
     }
 
+    /**
+     * Blocking savestate request; executed by the native host on the
+     * emulation thread between frames. Call from a worker thread only.
+     */
+    fun saveState(path: String): Boolean =
+        runtimeLoaded && path.isNotBlank() &&
+            runCatching { nativeSaveState(path) }.getOrDefault(false)
+
+    fun loadState(path: String): Boolean =
+        runtimeLoaded && path.isNotBlank() &&
+            runCatching { nativeLoadState(path) }.getOrDefault(false)
+
     fun setPaused(paused: Boolean) {
         if (runtimeLoaded) runCatching { nativeSetPaused(paused) }
     }
@@ -142,4 +154,6 @@ object PSPNativeBridge {
     private external fun nativeLastMessage(): String
     private external fun nativeSetButton(button: Int, pressed: Boolean)
     private external fun nativeSetAnalog(x: Float, y: Float)
+    private external fun nativeSaveState(path: String): Boolean
+    private external fun nativeLoadState(path: String): Boolean
 }

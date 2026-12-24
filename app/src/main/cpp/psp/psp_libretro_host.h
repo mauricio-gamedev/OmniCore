@@ -36,6 +36,10 @@ public:
     void setPaused(bool paused);
     void setButton(unsigned retroPadId, bool pressed);
     void setAnalog(float x, float y);
+    // Blocking savestate requests, executed on the emulation thread between
+    // frames (never concurrently with retro_run). Safe to call while paused.
+    bool saveState(const std::string& path);
+    bool loadState(const std::string& path);
 
     bool running() const { return running_.load(std::memory_order_acquire); }
     std::string lastMessage() const;
@@ -58,6 +62,9 @@ private:
         bool (*loadGame)(const retro_game_info*) = nullptr;
         void (*unloadGame)() = nullptr;
         void (*run)() = nullptr;
+        std::size_t (*serializeSize)() = nullptr;
+        bool (*serialize)(void*, std::size_t) = nullptr;
+        bool (*unserialize)(const void*, std::size_t) = nullptr;
     };
 
     static constexpr std::size_t kAudioCapacityFrames = 32768;
@@ -80,6 +87,16 @@ private:
     void mixAudio(std::int16_t* destination, int32_t frames);
     std::size_t pushAudio(const std::int16_t* samples, std::size_t frames);
     void run();
+    struct StateRequest {
+        bool save = true;
+        std::string path;
+        bool done = false;
+        bool success = false;
+    };
+    bool requestState(bool save, const std::string& path);
+    void processStateRequests();
+    bool writeStateFile(const std::string& path);
+    bool readStateFile(const std::string& path);
     void markStartup(bool success, const std::string& message);
     void setMessage(const std::string& message);
     bool environment(unsigned cmd, void* data);
@@ -136,6 +153,10 @@ private:
     std::condition_variable startupCondition_;
     bool startupComplete_ = false;
     bool startupSuccess_ = false;
+    std::atomic<bool> gameLoaded_{false};
+    std::mutex stateMutex_;
+    std::condition_variable stateCondition_;
+    StateRequest* pendingState_ = nullptr;
     std::mutex optionMutex_;
     std::unordered_map<std::string, std::string> options_;
 
