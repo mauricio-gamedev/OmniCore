@@ -1,4 +1,4 @@
-# OmniCore PSP Alpha 6 — CWCheat support and PSP audit pass
+# OmniCore PSP Alpha 7 — session lifecycle fixes (cheat import without restart)
 
 ## Status
 
@@ -113,3 +113,37 @@ Physical-device checks still required for Alpha 2: install over Alpha 1 and conf
   `_M` master lines are skipped, and a cheat that writes bad memory can
   still crash the game exactly as in PPSSPP. No Vulkan, no frame skip,
   no ROM/BIOS/firmware, no bundled cheat database.
+
+## Alpha 7: session lifecycle fixes (device feedback on Alpha 6)
+
+Alpha 6 cheats worked on device, but importing `cheat.db` restarted the
+game, frame time spiked to 16-20ms with occasional FPS drops (Alpha 5
+was 59-61 FPS, zero drops, ~2.1ms max), and re-entering a game
+sometimes never loaded until the app was killed. Root causes and fixes:
+
+- `surfaceDestroyed()` stopped the core, so opening the file picker
+  (which destroys the Android surface) killed the session and returning
+  reloaded the game from scratch, recompiling shaders (the frame-time
+  spike and drops). Now the surface only detaches: the EGL window
+  surface is swapped for a 1x1 pbuffer on the emulation thread, the
+  EGL context, core and game state survive, and returning reattaches a
+  new window surface to the same session and presents the last frame.
+  No context reset, no reload; cheats apply live while paused/detached.
+  A lost EGL swap likewise detaches and waits for reattach instead of
+  ending the session.
+- Exit/re-enter raced the native singleton: a previous Activity's async
+  `stop()` could join the emulation thread while a new Activity's
+  `start()` assigned it. Start/stop are now serialized on a lifecycle
+  lock, every session carries a generation, and stale stop/pause/
+  savestate/cheat/option calls from a previous Activity are ignored
+  instead of killing or disturbing the newer session. Native state
+  (options, pending requests, input, perf counters, hw-render callback)
+  is reset between sessions.
+- Perf meter hygiene: counters reset on start/attach/resume, the first
+  frame after start/attach/resume cannot become the worst frame or a
+  phantom drop, and audio silence while paused/detached is not counted
+  as underrun. The cheat engine stays enabled (toggling
+  `ppsspp_cheats` live is not a proven PPSSPP libretro path); with no
+  enabled cheats it only walks an empty/disabled list per frame.
+- Start/preparation failures and a core that ends on its own now show a
+  visible error with tap-to-retry instead of a silent black screen.

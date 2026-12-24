@@ -72,6 +72,12 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var surfaceReady = false
     @Volatile private var startupInProgress = false
     @Volatile private var started = false
+    // Native session generation; every session-scoped bridge call
+    // carries it so this Activity can never stop/pause a newer session
+    // (and a previous Activity can never kill this one).
+    @Volatile private var sessionGeneration = 0L
+    @Volatile private var startFailed = false
+    @Volatile private var preparationFailed = false
     @Volatile private var manualPaused = false
     @Volatile private var controlsVisible = true
     @Volatile private var surfaceGeneration = 0
@@ -105,7 +111,14 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     if (stats.isNotBlank()) perfView.text = stats
                 }
                 if (!PSPNativeBridge.isRunning()) {
-                    statusView.text = PSPNativeBridge.lastMessage().ifBlank { "Runtime PSP encerrado." }
+                    // Core ended on its own: surface it as a retryable
+                    // failure instead of a silent black screen.
+                    started = false
+                    startFailed = true
+                    statusView.text = PSPNativeBridge.lastMessage()
+                        .ifBlank { "Runtime PSP encerrado." } +
+                        "\nToque aqui para tentar de novo."
+                    statusView.setBackgroundColor(Color.argb(225, 104, 20, 30))
                     statusView.visibility = View.VISIBLE
                     statusVisible = true
                 }
@@ -180,6 +193,18 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             setPadding(dp(12), dp(7), dp(12), dp(7))
             setBackgroundColor(Color.argb(185, 12, 16, 29))
         }
+        statusView.setOnClickListener {
+            when {
+                preparationFailed && !destroyed -> {
+                    preparationFailed = false
+                    prepareGameAsync(currentGame)
+                }
+                startFailed && !destroyed -> {
+                    startFailed = false
+                    attemptStart()
+                }
+            }
+        }
         root.addView(
             statusView,
             FrameLayout.LayoutParams(
@@ -244,7 +269,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     statusView.text = "PSP • aguardando superfície gráfica…"
                     attemptStart()
                 }.onFailure { error ->
-                    statusView.text = "PSP • falha na preparação\n${error.message ?: error.javaClass.simpleName}"
+                    preparationFailed = true
+                    statusView.text = "PSP • falha na preparação\n${error.message ?: error.javaClass.simpleName}\nToque aqui para tentar de novo."
                     statusView.setBackgroundColor(Color.argb(225, 104, 20, 30))
                     statusVisible = true
                 }
@@ -252,25 +278,30 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun setPausedNative(paused: Boolean) {
+        PSPNativeBridge.setPaused(paused, sessionGeneration)
+    }
+
     private fun attemptStart() {
-        if (destroyed || !surfaceReady || !preparationFinished || startupInProgress || started) return
+        if (destroyed || !surfaceReady || !preparationFinished ||
+            startupInProgress || started || startFailed
+        ) return
         val paths = storagePaths ?: return
         val rom = preparedRom ?: return
         val surface = surfaceView.holder.surface
         if (!surface.isValid) return
 
-        val generation = surfaceGeneration
         startupInProgress = true
         statusView.text = "PSP • ${gfxConfig.preset.label} • ${smartProfile.label} (${smartProfile.internalResolution}×) • iniciando…"
         statusView.setBackgroundColor(Color.argb(185, 12, 16, 29))
         worker.execute {
-            var success = false
+            var generation = 0L
             var failure = ""
             try {
                 if (!PSPNativeBridge.hasCore()) {
                     failure = "PPSSPP v2.0.2 não está no pacote. Verifique a compilação do core."
                 } else if (surface.isValid) {
-                    success = PSPNativeBridge.start(
+                    generation = PSPNativeBridge.start(
                         surface = surface,
                         romPath = rom.absolutePath,
                         systemDir = paths.system.absolutePath,
@@ -278,7 +309,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         internalResolution = smartProfile.internalResolution,
                         coreOptions = gfxConfig.coreOptions(smartProfile.internalResolution)
                     )
-                    if (!success) failure = PSPNativeBridge.lastMessage()
+                    if (generation == 0L) failure = PSPNativeBridge.lastMessage()
                 } else {
                     failure = "A superfície gráfica do PSP não está disponível."
                 }
@@ -286,12 +317,19 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 failure = error.message ?: error.javaClass.simpleName
             }
 
-            val staleSurface = destroyed || !surfaceReady || surfaceGeneration != generation
-            if (success && staleSurface) {
-                PSPNativeBridge.stop()
-                success = false
+            if (generation != 0L && destroyed) {
+                // Activity died during startup: this session is ours to
+                // stop (onDestroy could not, the generation did not
+                // exist yet when it queued its stop).
+                PSPNativeBridge.stop(generation)
+                generation = 0L
             }
-            if (success) {
+            if (generation != 0L) {
+                sessionGeneration = generation
+                // Surface may have been destroyed while the core loaded
+                // (file picker/minimize race): detach and keep the
+                // session alive instead of stopping and reloading.
+                if (!surfaceReady) PSPNativeBridge.detachSurface(generation)
                 // Reapply the saved CWCheat list for this disc, like
                 // PPSSPP does with Enable Cheats on.
                 val id = discId
@@ -300,26 +338,40 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     val saved = PSPCheats.load(cheatPaths.cheats, id)
                     if (saved.isNotEmpty()) {
                         PSPNativeBridge.applyCheats(
-                            saved.map { it.enabled to it.codeString() }
+                            saved.map { it.enabled to it.codeString() },
+                            generation
                         )
                     }
                 }
-                PSPNativeBridge.setPaused(!activityResumed || manualPaused)
+                PSPNativeBridge.setPaused(
+                    !activityResumed || !surfaceReady || manualPaused, generation
+                )
             }
 
             runOnUiThread {
                 startupInProgress = false
                 if (destroyed) return@runOnUiThread
-                started = success
-                if (success) {
+                started = generation != 0L
+                if (started) {
+                    startFailed = false
                     lastNativeMessage = PSPNativeBridge.lastMessage()
                     statusView.text = lastNativeMessage.ifBlank { "PPSSPP iniciado." }
                     statusView.setBackgroundColor(Color.argb(165, 12, 16, 29))
-                } else if (staleSurface) {
-                    statusView.text = "PSP • superfície recriada; retomando…"
-                    if (surfaceReady) attemptStart()
+                    // A fresh surface may already be waiting.
+                    if (surfaceReady) {
+                        PSPNativeBridge.attachSurface(
+                            surfaceView.holder.surface, sessionGeneration
+                        )
+                        setPausedNative(
+                            !activityResumed || manualPaused ||
+                            (::controls.isInitialized && controls.isEditMode())
+                        )
+                    }
                 } else {
-                    statusView.text = "PSP • falha ao iniciar\n${failure.ifBlank { "Confira a imagem e os assets PPSSPP." }}"
+                    startFailed = true
+                    statusView.text = "PSP • falha ao iniciar\n" +
+                        failure.ifBlank { "Confira a imagem e os assets PPSSPP." } +
+                        "\nToque aqui para tentar de novo."
                     statusView.setBackgroundColor(Color.argb(225, 104, 20, 30))
                     statusVisible = true
                     statusView.visibility = View.VISIBLE
@@ -364,7 +416,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         manualPaused = !manualPaused
                         controls.releaseAll()
                         PSPNativeBridge.releasePhysicalInput()
-                        PSPNativeBridge.setPaused(manualPaused || !activityResumed)
+                        setPausedNative(manualPaused || !activityResumed)
                         Toast.makeText(
                             this@PSPEmulationActivity,
                             if (manualPaused) "PSP pausado" else "PSP continuando",
@@ -380,7 +432,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         controlsVisible = true
                         controls.visibility = View.VISIBLE
                         controls.setEditMode(true)
-                        if (started) PSPNativeBridge.setPaused(true)
+                        if (started) setPausedNative(true)
                         Toast.makeText(
                             this@PSPEmulationActivity,
                             "Arraste os controles. Use o menu ⋮ para ajustar e concluir.",
@@ -390,13 +442,13 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     }
                     MENU_EDIT_DONE -> {
                         controls.finishEditMode()
-                        if (started) PSPNativeBridge.setPaused(manualPaused || !activityResumed)
+                        if (started) setPausedNative(manualPaused || !activityResumed)
                         Toast.makeText(this@PSPEmulationActivity, "Layout dos controles salvo.", Toast.LENGTH_SHORT).show()
                         true
                     }
                     MENU_EDIT_CANCEL -> {
                         controls.cancelEditMode()
-                        if (started) PSPNativeBridge.setPaused(manualPaused || !activityResumed)
+                        if (started) setPausedNative(manualPaused || !activityResumed)
                         Toast.makeText(this@PSPEmulationActivity, "Edição cancelada; layout anterior restaurado.", Toast.LENGTH_SHORT).show()
                         true
                     }
@@ -511,19 +563,22 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     private fun runStateOperation(save: Boolean, slot: Int, file: File) {
         controls.releaseAll()
         PSPNativeBridge.releasePhysicalInput()
-        if (started) PSPNativeBridge.setPaused(true)
+        if (started) setPausedNative(true)
         Toast.makeText(
             this,
             if (save) "Salvando estado no slot $slot…" else "Carregando estado do slot $slot…",
             Toast.LENGTH_SHORT
         ).show()
         worker.execute {
-            val success = if (save) PSPNativeBridge.saveState(file.absolutePath)
-                else PSPNativeBridge.loadState(file.absolutePath)
+            val success = if (save) {
+                PSPNativeBridge.saveState(file.absolutePath, sessionGeneration)
+            } else {
+                PSPNativeBridge.loadState(file.absolutePath, sessionGeneration)
+            }
             val message = PSPNativeBridge.lastMessage()
             runOnUiThread {
                 if (started && !destroyed) {
-                    PSPNativeBridge.setPaused(manualPaused || !activityResumed || controls.isEditMode())
+                    setPausedNative(manualPaused || !activityResumed || controls.isEditMode())
                 }
                 if (destroyed) return@runOnUiThread
                 Toast.makeText(
@@ -551,12 +606,12 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     private fun pauseForDialog() {
         controls.releaseAll()
         PSPNativeBridge.releasePhysicalInput()
-        if (started) PSPNativeBridge.setPaused(true)
+        if (started) setPausedNative(true)
     }
 
     private fun restoreAfterDialog() {
         if (started && !destroyed) {
-            PSPNativeBridge.setPaused(manualPaused || !activityResumed || controls.isEditMode())
+            setPausedNative(manualPaused || !activityResumed || controls.isEditMode())
         }
     }
 
@@ -679,7 +734,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             PSPCheats.save(paths.cheats, id, cheatGameTitle, snapshot)
             if (started) {
                 val ok = PSPNativeBridge.applyCheats(
-                    snapshot.map { it.enabled to it.codeString() }
+                    snapshot.map { it.enabled to it.codeString() },
+                    sessionGeneration
                 )
                 if (!ok) {
                     val message = PSPNativeBridge.lastMessage()
@@ -743,7 +799,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     PSPCheats.save(paths.cheats, id, cheatGameTitle, merged)
                     if (started) {
                         PSPNativeBridge.applyCheats(
-                            merged.map { it.enabled to it.codeString() }
+                            merged.map { it.enabled to it.codeString() },
+                            sessionGeneration
                         )
                     }
                     buildString {
@@ -997,7 +1054,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     // Live options reach the core on the next frame; the
                     // host ignores restart-only keys in this update.
                     PSPNativeBridge.updateCoreOptions(
-                        saved.coreOptions(smartProfile.internalResolution)
+                        saved.coreOptions(smartProfile.internalResolution),
+                        sessionGeneration
                     )
                 }
                 Toast.makeText(
@@ -1141,31 +1199,48 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     override fun surfaceCreated(holder: SurfaceHolder) {
         surfaceGeneration++
         surfaceReady = holder.surface.isValid
-        attemptStart()
+        if (started && sessionGeneration != 0L) {
+            // Returning from the cheat.db picker / minimize: reattach
+            // the new surface to the SAME session. No reload, no
+            // shader recompile, game continues where it stopped.
+            PSPNativeBridge.attachSurface(holder.surface, sessionGeneration)
+            setPausedNative(
+                !activityResumed || manualPaused ||
+                            (::controls.isInitialized && controls.isEditMode())
+            )
+        } else {
+            startFailed = false
+            attemptStart()
+        }
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         surfaceReady = holder.surface.isValid
-        attemptStart()
+        if (started && sessionGeneration != 0L) {
+            PSPNativeBridge.attachSurface(holder.surface, sessionGeneration)
+        } else {
+            attemptStart()
+        }
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceGeneration++
         surfaceReady = false
-        started = false
-        runCatching {
-            worker.execute {
-                PSPNativeBridge.stop()
-                PSPNativeBridge.releasePhysicalInput()
-            }
+        // Opening the cheat.db file picker (or minimizing) destroys the
+        // surface but must NOT stop the core: detach and pause, keep
+        // the session alive. Only a real exit (onDestroy) stops it.
+        if (started && !destroyed && !isFinishing) {
+            PSPNativeBridge.detachSurface(sessionGeneration)
+            setPausedNative(true)
         }
+        PSPNativeBridge.releasePhysicalInput()
     }
 
     override fun onPause() {
         activityResumed = false
         if (::controls.isInitialized) controls.releaseAll()
         PSPNativeBridge.releasePhysicalInput()
-        if (started) PSPNativeBridge.setPaused(true)
+        if (started) setPausedNative(true)
         super.onPause()
     }
 
@@ -1173,8 +1248,20 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         super.onResume()
         activityResumed = true
         enterImmersiveMode()
-        if (started) PSPNativeBridge.setPaused(manualPaused || controls.isEditMode())
-        else if (::surfaceView.isInitialized) attemptStart()
+        if (started && sessionGeneration != 0L) {
+            if (surfaceReady && ::surfaceView.isInitialized) {
+                PSPNativeBridge.attachSurface(
+                    surfaceView.holder.surface, sessionGeneration
+                )
+            }
+            setPausedNative(
+                manualPaused || !surfaceReady ||
+                    (::controls.isInitialized && controls.isEditMode())
+            )
+        } else if (::surfaceView.isInitialized) {
+            startFailed = false
+            attemptStart()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1189,7 +1276,12 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         runCatching {
             worker.execute {
                 PSPNativeBridge.releasePhysicalInput()
-                PSPNativeBridge.stop()
+                // Read the generation inside the task: startup may have
+                // completed after onDestroy queued this. The native
+                // side ignores the stop if a newer session already
+                // replaced ours, and a newer start waits for this stop
+                // on the lifecycle lock instead of racing it.
+                PSPNativeBridge.stop(sessionGeneration)
             }
         }
         worker.shutdown()

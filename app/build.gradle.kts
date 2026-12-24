@@ -14,8 +14,8 @@ android {
         applicationId = "com.omnicore.emulator"
         minSdk = 26
         targetSdk = 36
-        versionCode = 58
-        versionName = "0.12.0-psp-alpha6"
+        versionCode = 59
+        versionName = "0.12.0-psp-alpha7"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
