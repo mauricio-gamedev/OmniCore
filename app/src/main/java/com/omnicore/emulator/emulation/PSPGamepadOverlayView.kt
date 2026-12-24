@@ -71,6 +71,7 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
     private var controlOpacity = PSPSettings.controlOpacity(context)
     private var controlSize = PSPSettings.controlSize(context) / 100f
     private var smartOpacity = PSPSettings.smartOpacity(context)
+    private val smartDimRunnable = Runnable { invalidate() }
 
     init {
         isClickable = true
@@ -104,13 +105,16 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
     }
 
     private fun drawAnalog(canvas: Canvas, alpha: Int) {
+        // The analog stick follows the same configured/smart opacity as the
+        // buttons; its base alphas are scaled instead of drawn at fixed values.
+        analogFillPaint.alpha = 42 * alpha / 255
+        analogRingPaint.alpha = 185 * alpha / 255
         canvas.drawCircle(analogCenterX, analogCenterY, analogRadius, analogFillPaint)
         canvas.drawCircle(analogCenterX, analogCenterY, analogRadius, analogRingPaint)
         val knobX = analogCenterX + analogX * analogRadius * 0.68f
         val knobY = analogCenterY + analogY * analogRadius * 0.68f
-        analogKnobPaint.alpha = alpha.coerceIn(60, 205)
+        analogKnobPaint.alpha = 175 * alpha / 255
         canvas.drawCircle(knobX, knobY, analogRadius * 0.36f, analogKnobPaint)
-        analogKnobPaint.alpha = 255
     }
 
     private fun drawButton(canvas: Canvas, button: ButtonRegion, alpha: Int) {
@@ -127,6 +131,7 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
             Color.red(button.accent), Color.green(button.accent), Color.blue(button.accent)
         )
         canvas.drawCircle(button.x, button.y, radius, strokePaint)
+        textPaint.alpha = if (isPressed) 255 else alpha
         textPaint.textSize = (if (button.label.length == 1) radius * 0.83f else radius * 0.48f)
             .coerceAtLeast(resources.displayMetrics.scaledDensity * 8f)
         val baseline = button.y - (textPaint.ascent() + textPaint.descent()) / 2f
@@ -150,6 +155,7 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
                         ?.let { press(pointerId, it.id) }
                 }
                 activeUntilMs = SystemClock.uptimeMillis() + 1400L
+                scheduleSmartDim(1400L)
                 invalidate()
                 return true
             }
@@ -171,6 +177,7 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
                 }
                 release(pointerId)
                 activeUntilMs = SystemClock.uptimeMillis() + 900L
+                scheduleSmartDim(900L)
                 invalidate()
                 if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
                 return true
@@ -182,6 +189,16 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
             }
         }
         return true
+    }
+
+    /**
+     * Smart opacity dims the controls after [delayMs] of inactivity, but a
+     * View only redraws when invalidated. Without this scheduled redraw the
+     * controls stayed bright until the next touch.
+     */
+    private fun scheduleSmartDim(delayMs: Long) {
+        removeCallbacks(smartDimRunnable)
+        if (smartOpacity) postDelayed(smartDimRunnable, delayMs + 20L)
     }
 
     fun applyControlSettings(opacity: Int, sizePercent: Int, intelligentOpacity: Boolean) {
@@ -254,6 +271,7 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(smartDimRunnable)
         releaseAll()
         super.onDetachedFromWindow()
     }

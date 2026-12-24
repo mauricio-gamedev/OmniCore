@@ -421,6 +421,37 @@ void LibretroHost::presentFrame() {
         return;
     }
 
+    // PPSSPP caches GL state between frames. The presenter must hand the
+    // context back exactly as it found it; leaving depth/stencil/blend/cull
+    // disabled behind the core's back can silently break 3D depth on the
+    // next retro_run even though the presented image itself looks fine.
+    const GLboolean savedDepthTest = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean savedStencilTest = glIsEnabled(GL_STENCIL_TEST);
+    const GLboolean savedCullFace = glIsEnabled(GL_CULL_FACE);
+    const GLboolean savedBlend = glIsEnabled(GL_BLEND);
+    const GLboolean savedScissorTest = glIsEnabled(GL_SCISSOR_TEST);
+    GLboolean savedColorMask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
+    glGetBooleanv(GL_COLOR_WRITEMASK, savedColorMask);
+    GLfloat savedClearColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, savedClearColor);
+    GLint savedProgram = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &savedProgram);
+    GLint savedActiveTexture = GL_TEXTURE0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &savedActiveTexture);
+    glActiveTexture(GL_TEXTURE0);
+    GLint savedTexture0 = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &savedTexture0);
+    GLint savedArrayBuffer = 0;
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &savedArrayBuffer);
+    GLint savedPositionAttrib = GL_FALSE;
+    GLint savedTexCoordAttrib = GL_FALSE;
+    glGetVertexAttribiv(
+        static_cast<GLuint>(presenterPosition_), GL_VERTEX_ATTRIB_ARRAY_ENABLED,
+        &savedPositionAttrib);
+    glGetVertexAttribiv(
+        static_cast<GLuint>(presenterTexCoord_), GL_VERTEX_ATTRIB_ARRAY_ENABLED,
+        &savedTexCoordAttrib);
+
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, surfaceWidth, surfaceHeight);
     glDisable(GL_DEPTH_TEST);
@@ -463,10 +494,31 @@ void LibretroHost::presentFrame() {
         static_cast<GLuint>(presenterTexCoord_), 2, GL_FLOAT, GL_FALSE,
         4 * static_cast<GLsizei>(sizeof(GLfloat)), vertices + 2);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glDisableVertexAttribArray(static_cast<GLuint>(presenterPosition_));
-    glDisableVertexAttribArray(static_cast<GLuint>(presenterTexCoord_));
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glUseProgram(0);
+    if (savedPositionAttrib == GL_TRUE) {
+        glEnableVertexAttribArray(static_cast<GLuint>(presenterPosition_));
+    } else {
+        glDisableVertexAttribArray(static_cast<GLuint>(presenterPosition_));
+    }
+    if (savedTexCoordAttrib == GL_TRUE) {
+        glEnableVertexAttribArray(static_cast<GLuint>(presenterTexCoord_));
+    } else {
+        glDisableVertexAttribArray(static_cast<GLuint>(presenterTexCoord_));
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(savedArrayBuffer));
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(savedTexture0));
+    glActiveTexture(static_cast<GLenum>(savedActiveTexture));
+    glUseProgram(static_cast<GLuint>(savedProgram));
+    glColorMask(savedColorMask[0], savedColorMask[1], savedColorMask[2], savedColorMask[3]);
+    glClearColor(savedClearColor[0], savedClearColor[1], savedClearColor[2], savedClearColor[3]);
+    const auto restoreEnable = [](GLenum capability, GLboolean enabled) {
+        if (enabled == GL_TRUE) glEnable(capability); else glDisable(capability);
+    };
+    restoreEnable(GL_DEPTH_TEST, savedDepthTest);
+    restoreEnable(GL_STENCIL_TEST, savedStencilTest);
+    restoreEnable(GL_CULL_FACE, savedCullFace);
+    restoreEnable(GL_BLEND, savedBlend);
+    restoreEnable(GL_SCISSOR_TEST, savedScissorTest);
 
     // The core renders into an OmniCore-owned off-screen framebuffer on the
     // next retro_run; only the final scaled quad touches the Android surface.
@@ -494,7 +546,17 @@ bool LibretroHost::configureCoreFramebuffer(bool depth, bool stencil) {
             return false;
         }
         glBindRenderbuffer(GL_RENDERBUFFER, coreDepthBuffer_);
+        // 16-bit depth can z-fight in 3D scenes; prefer 24-bit when the
+        // driver exposes it and only fall back if the FBO rejects it below.
         GLenum storageFormat = GL_DEPTH_COMPONENT16;
+        if (!stencil) {
+#ifdef GL_DEPTH_COMPONENT24_OES
+            const char* extensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
+            if (extensions && std::strstr(extensions, "GL_OES_depth24")) {
+                storageFormat = GL_DEPTH_COMPONENT24_OES;
+            }
+#endif
+        }
         if (stencil) {
 #ifdef GL_DEPTH24_STENCIL8_OES
             const char* extensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
@@ -527,7 +589,21 @@ bool LibretroHost::configureCoreFramebuffer(bool depth, bool stencil) {
         glBindRenderbuffer(GL_RENDERBUFFER, 0);
     }
 
-    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE && depth && !stencil &&
+        coreDepthBuffer_ != 0) {
+        // The preferred depth format was rejected by this driver; retry with
+        // the universally supported 16-bit depth before giving up.
+        glBindRenderbuffer(GL_RENDERBUFFER, coreDepthBuffer_);
+        glRenderbufferStorage(
+            GL_RENDERBUFFER, GL_DEPTH_COMPONENT16,
+            static_cast<GLsizei>(framebufferWidth_),
+            static_cast<GLsizei>(framebufferHeight_));
+        glFramebufferRenderbuffer(
+            GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, coreDepthBuffer_);
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    }
     glViewport(0, 0, static_cast<GLsizei>(framebufferWidth_),
         static_cast<GLsizei>(framebufferHeight_));
     if (status != GL_FRAMEBUFFER_COMPLETE) {
