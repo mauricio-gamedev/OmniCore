@@ -1,8 +1,12 @@
-# OmniCore PSP Alpha 1 — corrected device-test candidate
+# OmniCore PSP Alpha 2 — PPSSPP 2.0.2 device-test candidate
 
 ## Status
 
-This is a corrective candidate for the experimental PPSSPP v1.20.4 runtime. The original Alpha 1 build launched the game but displayed the PSP frame in a small area near the lower-left corner. The candidate below changes OmniCore's own graphics host to render into an off-screen framebuffer and present a centered, aspect-preserving image. CI passed for the previous head (`e07ee78`, run 39040941978); every new commit on this branch needs its own CI run, and visual testing on physical hardware is still required before the image fix is considered verified.
+Alpha 1 (PPSSPP v1.20.4) corrected PSP image presentation with an OmniCore-owned off-screen framebuffer and centered, aspect-preserving presentation, passed CI (head `0f94055`, run 51537881753) and was validated on physical hardware. Alpha 2 is the Phase 1 core update: the pinned PPSSPP libretro core moves from v1.20.4 to the upstream **v2.0.2** stable release, with no menu, control or optimization changes. Every commit on this branch needs its own CI run and physical-device testing before the update is considered verified.
+
+Adaptations required by 2.0.2: the upstream libretro options `ppsspp_lazy_texture_caching` and `ppsspp_gpu_hardware_transform` were removed, so the host no longer sets them; the upstream `b.sh` dropped the `--no-sdl2` flag, so the workflow no longer passes it. All other host core options (`backend=opengl`, `cpu_core=JIT`, internal resolution, frame skipping disabled, crop-to-16:9 disabled, buffer-effect/GPU-readback skips disabled) exist unchanged in 2.0.2.
+
+**Not included:** the standalone PPSSPP 2.0 firmware/XMB features. OmniCore bundles no PSP firmware, ROMs or BIOS, and the host still requests the OpenGL ES libretro context — **Vulkan is not implemented or claimed**. Save states created with the 1.20.4 core may not load on 2.0.2; test with a backup and do not overwrite the only copy.
 
 ## What changed in the corrective pass
 
@@ -26,8 +30,8 @@ This is a corrective candidate for the experimental PPSSPP v1.20.4 runtime. The 
 ## Pinned upstream
 
 - Project: https://github.com/hrydgard/ppsspp
-- Tag: `v1.20.4`
-- Commit: `fa50bb1976065c4f8b1b47af227d367fe9771555`
+- Tag: `v2.0.2`
+- Commit: `facf1f401c5fe1cf56c66463352c80ec1f2f7419`
 - Frontend: PPSSPP libretro port for Android ARM64 and ARMv7
 - Renderer: OpenGL ES hardware context through the dedicated EGL surface
 
@@ -57,6 +61,6 @@ Game images remain user-supplied. The app does not bundle games or proprietary f
 
 ## CI and physical-device gates
 
-The PSP-only workflow builds the pinned PPSSPP core for ARM64 and ARMv7, builds/signs the APK, validates retained PS1/N64 libraries, checks the development signer and 16 KB alignment, and uploads the test artifact (`OmniCore-v0.12.0-psp-alpha1`, 14-day retention). CI passed for head `e07ee78` (run 39040941978); the candidate is not considered complete until CI passes for the current head **and** the physical-device checks below are done. PR #1 stays draft until then.
+The PSP-only workflow is generic: it triggers on any `agent/**` branch, reads the PPSSPP tag/commit from `config/ppsspp-pin.txt` and the app version from `app/build.gradle.kts`, builds the pinned PPSSPP core for ARM64 and ARMv7, builds/signs the APK, validates retained PS1/N64 libraries, checks the development signer and 16 KB alignment, and uploads the test artifact (`OmniCore-PSP-test-APK`, 14-day retention). The candidate is not considered complete until CI passes for the current head **and** the physical-device checks below are done. This branch is stacked on the Alpha 1 branch; PR #1 stays draft until its own disposition is decided.
 
-Physical-device checks still required: visible game image fills the intended viewport without distortion, 3D depth remains correct in scenes such as God of War, touch and physical input work, audio stays continuous, and pause/resume/relaunch do not leave a black surface. Performance gains must be measured on-device; no FPS increase is claimed from code inspection alone.
+Physical-device checks still required for Alpha 2: install over Alpha 1 and confirm library/saves are preserved, a game that worked on Alpha 1 still boots, visible game image fills the intended viewport without distortion, 3D depth remains correct in scenes such as God of War, touch and physical input work, audio stays continuous, pause/resume/relaunch do not leave a black surface, automatic and explicit PSP import still work, an Alpha 1 save state loads or fails gracefully (test without deleting the original), and auto/1×/2× resolution still applies. Performance gains must be measured on-device; no FPS increase is claimed from code inspection alone.

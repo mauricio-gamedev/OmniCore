@@ -598,7 +598,7 @@ private fun OmniSystems(
                     ConsoleSystem.PLAYSTATION_1 ->
                         Text("PCSX-ReARMed • CUE/BIN • CHD/PBP • saves/estados • BIOS opcional", color = OmniTextSoft)
                     ConsoleSystem.PSP ->
-                        Text("PPSSPP v1.20.4 • runtime :psp • OpenGL ES • resolução nativa 1×", color = OmniTextSoft)
+                        Text("PPSSPP v2.0.2 • runtime :psp • OpenGL ES • resolução nativa 1×", color = OmniTextSoft)
                     else ->
                         Text("O sistema já faz parte da arquitetura/biblioteca, mas o backend ainda não foi integrado.", color = OmniTextSoft)
                 }

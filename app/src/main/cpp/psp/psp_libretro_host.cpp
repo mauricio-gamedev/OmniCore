@@ -758,8 +758,8 @@ void LibretroHost::registerOptions(const retro_variable* variables) {
     options_["ppsspp_cache_iso"] = "disabled";
     options_["ppsspp_skip_buffer_effects"] = "disabled";
     options_["ppsspp_skip_gpu_readbacks"] = "disabled";
-    options_["ppsspp_lazy_texture_caching"] = "disabled";
-    options_["ppsspp_gpu_hardware_transform"] = "enabled";
+    // PPSSPP 2.0 removed the ppsspp_lazy_texture_caching and
+    // ppsspp_gpu_hardware_transform libretro options; do not set them.
 }
 
 const char* LibretroHost::optionValue(const char* key) {
