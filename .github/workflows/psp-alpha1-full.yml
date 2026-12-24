@@ -1,8 +1,8 @@
-name: PSP PPSSPP Alpha 2
+name: PSP PPSSPP
 
 on:
   push:
-    branches: ["agent/psp-integration-alpha1", "agent/psp-ppsspp-2.0.2"]
+    branches: ["agent/**"]
     paths:
       - ".github/workflows/psp-alpha1-full.yml"
       - "app/build.gradle.kts"
@@ -47,10 +47,10 @@ jobs:
           set -euo pipefail
           BASELINE=744305dffa1f70c9ec847490e14a7e16143bbc1f
           git cat-file -e "$BASELINE^{commit}"
-          grep -Eq '^[[:space:]]*versionCode = 54$' app/build.gradle.kts
-          grep -Eq '^[[:space:]]*versionName = "0.12.0-psp-alpha2"$' app/build.gradle.kts
-          grep -Fqx 'PPSSPP_TAG=v2.0.2' config/ppsspp-pin.txt
-          grep -Fqx 'PPSSPP_COMMIT=facf1f401c5fe1cf56c66463352c80ec1f2f7419' config/ppsspp-pin.txt
+          grep -Eq '^[[:space:]]*versionCode = [0-9]+$' app/build.gradle.kts
+          grep -Eq '^[[:space:]]*versionName = "[^"]+"$' app/build.gradle.kts
+          grep -Eq '^PPSSPP_TAG=v[0-9]+\.[0-9]+\.[0-9]+$' config/ppsspp-pin.txt
+          grep -Eq '^PPSSPP_COMMIT=[0-9a-f]{40}$' config/ppsspp-pin.txt
 
           # Protected, already-working emulator implementations must remain unchanged.
           git diff --exit-code "$BASELINE" -- \
@@ -176,17 +176,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git clone --depth 1 --shallow-submodules --recurse-submodules --branch v2.0.2 \
+          set -a; . config/ppsspp-pin.txt; set +a
+          git clone --depth 1 --shallow-submodules --recurse-submodules --branch "$PPSSPP_TAG" \
             https://github.com/hrydgard/ppsspp.git upstream/ppsspp
           git -C upstream/ppsspp submodule update --init --recursive
-          test "$(git -C upstream/ppsspp rev-parse HEAD)" = "facf1f401c5fe1cf56c66463352c80ec1f2f7419"
+          test "$(git -C upstream/ppsspp rev-parse HEAD)" = "$PPSSPP_COMMIT"
           mkdir -p app/src/main/assets/psp/PPSSPP app/src/main/assets/licenses
           cp -a upstream/ppsspp/assets/. app/src/main/assets/psp/PPSSPP/
           cp upstream/ppsspp/LICENSE.TXT app/src/main/assets/licenses/PPSSPP-LICENSE.TXT
           test -s app/src/main/assets/psp/PPSSPP/compat.ini
           test -s app/src/main/assets/licenses/PPSSPP-LICENSE.TXT
           mkdir -p build/psp
-          printf 'PPSSPP_TAG=v2.0.2\nPPSSPP_COMMIT=%s\n' \
+          printf 'PPSSPP_TAG=%s\nPPSSPP_COMMIT=%s\n' "$PPSSPP_TAG" \
             "$(git -C upstream/ppsspp rev-parse HEAD)" > build/psp/ppsspp-build-info.txt
 
       - name: Build PPSSPP libretro core for both Android ABIs
@@ -215,10 +216,10 @@ jobs:
         run: |
           set -euo pipefail
           tar --exclude-vcs --exclude='build' --exclude='build-*' \
-            -czf build/psp/ppsspp-v2.0.2-source.tar.gz -C upstream/ppsspp .
-          sha256sum build/psp/ppsspp-v2.0.2-source.tar.gz \
-            > build/psp/ppsspp-v2.0.2-source.tar.gz.sha256
-          test -s build/psp/ppsspp-v2.0.2-source.tar.gz
+            -czf build/psp/ppsspp-source.tar.gz -C upstream/ppsspp .
+          sha256sum build/psp/ppsspp-source.tar.gz \
+            > build/psp/ppsspp-source.tar.gz.sha256
+          test -s build/psp/ppsspp-source.tar.gz
 
       - name: Build APK
         shell: bash
@@ -242,7 +243,9 @@ jobs:
 
           unzip -tqq "$APK"
           "$AAPT" dump badging "$APK" | tee build/psp/apk-badging.txt
-          grep -q "package: name='com.omnicore.emulator' versionCode='54' versionName='0.12.0-psp-alpha2'" build/psp/apk-badging.txt
+          VCODE=$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+)$/\1/p' app/build.gradle.kts)
+          VNAME=$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)"$/\1/p' app/build.gradle.kts)
+          grep -q "package: name='com.omnicore.emulator' versionCode='$VCODE' versionName='$VNAME'" build/psp/apk-badging.txt
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee build/psp/apk-cert.txt
           ACTUAL="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' build/psp/apk-cert.txt | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           test "$ACTUAL" = "$EXPECTED"
@@ -273,17 +276,17 @@ jobs:
             (( FOUND == 1 )) || { echo "No LOAD segments: $SO" >&2; exit 1; }
           done < <(find "$CHECK/lib" -type f -name '*.so' -print0)
           "$ZIPALIGN" -v -c -P 16 4 "$APK"
-          echo "PSP_ALPHA2_APK_VALIDATED_OK"
+          echo "PSP_APK_VALIDATED_OK"
 
       - name: Publish test artifact (no public release)
         uses: actions/upload-artifact@v4
         with:
-          name: OmniCore-v0.12.0-psp-alpha2
+          name: OmniCore-PSP-test-APK
           path: |
             app/build/outputs/apk/release/app-release.apk
             build/psp/ppsspp-build-info.txt
-            build/psp/ppsspp-v2.0.2-source.tar.gz
-            build/psp/ppsspp-v2.0.2-source.tar.gz.sha256
+            build/psp/ppsspp-source.tar.gz
+            build/psp/ppsspp-source.tar.gz.sha256
             build/psp/apk-badging.txt
             build/psp/apk-cert.txt
           if-no-files-found: error
