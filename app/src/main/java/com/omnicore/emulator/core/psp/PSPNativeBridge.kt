@@ -91,6 +91,19 @@ object PSPNativeBridge {
         runtimeLoaded && path.isNotBlank() &&
             runCatching { nativeLoadState(path) }.getOrDefault(false)
 
+    /**
+     * Blocking CWCheat application via the core's retro_cheat_set API,
+     * executed on the emulation thread between frames. Each cheat is
+     * (enabled, "_L 0xADDR 0xVALUE _L ..."). Worker thread only.
+     */
+    fun applyCheats(cheats: List<Pair<Boolean, String>>): Boolean {
+        if (!runtimeLoaded) return false
+        val encoded = cheats.joinToString("\n") { (enabled, code) ->
+            (if (enabled) "1" else "0") + "\t" + code
+        }
+        return runCatching { nativeApplyCheats(encoded) }.getOrDefault(false)
+    }
+
     fun setPaused(paused: Boolean) {
         if (runtimeLoaded) runCatching { nativeSetPaused(paused) }
     }
@@ -199,4 +212,5 @@ object PSPNativeBridge {
     private external fun nativeSetAnalog(x: Float, y: Float)
     private external fun nativeSaveState(path: String): Boolean
     private external fun nativeLoadState(path: String): Boolean
+    private external fun nativeApplyCheats(encoded: String): Boolean
 }

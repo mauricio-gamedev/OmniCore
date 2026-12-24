@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <string>
 #include <unordered_map>
+#include <vector>
 #include <utility>
 
 namespace {
@@ -138,4 +139,27 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeLoadState(
     JNIEnv* env, jobject, jstring path) {
     const std::string value = fromJString(env, path);
     return omnicore::psp::LibretroHost::instance().loadState(value) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeApplyCheats(
+    JNIEnv* env, jobject, jstring encoded) {
+    // One cheat per line: "<0|1>\t_L 0xADDR 0xVALUE _L ...". Bounded so
+    // a malformed payload can never balloon native memory.
+    const std::string payload = fromJString(env, encoded);
+    if (payload.size() > 4u * 1024u * 1024u) return JNI_FALSE;
+    std::vector<std::pair<bool, std::string>> cheats;
+    std::size_t start = 0;
+    while (start <= payload.size() && cheats.size() < 512) {
+        const std::size_t end = payload.find('\n', start);
+        const std::string line = payload.substr(
+            start, end == std::string::npos ? std::string::npos : end - start);
+        if (line.size() > 2 && line[1] == '\t' && (line[0] == '0' || line[0] == '1')) {
+            cheats.emplace_back(line[0] == '1', line.substr(2));
+        }
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return omnicore::psp::LibretroHost::instance().applyCheats(cheats)
+        ? JNI_TRUE : JNI_FALSE;
 }

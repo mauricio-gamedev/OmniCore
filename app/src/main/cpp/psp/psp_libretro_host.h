@@ -16,7 +16,10 @@
 #include <string>
 #include <chrono>
 #include <thread>
+#include <memory>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace omnicore::psp {
 
@@ -45,6 +48,11 @@ public:
     // frames (never concurrently with retro_run). Safe to call while paused.
     bool saveState(const std::string& path);
     bool loadState(const std::string& path);
+    // Blocking CWCheat application through the core's real libretro
+    // cheat API (retro_cheat_reset + retro_cheat_set), executed on the
+    // emulation thread between frames. Each entry is (enabled, code)
+    // where code is space-separated "_L 0xADDR 0xVALUE" lines.
+    bool applyCheats(const std::vector<std::pair<bool, std::string>>& cheats);
 
     bool running() const { return running_.load(std::memory_order_acquire); }
     std::string lastMessage() const;
@@ -78,6 +86,8 @@ private:
         std::size_t (*serializeSize)() = nullptr;
         bool (*serialize)(void*, std::size_t) = nullptr;
         bool (*unserialize)(const void*, std::size_t) = nullptr;
+        void (*cheatReset)() = nullptr;
+        void (*cheatSet)(unsigned, bool, const char*) = nullptr;
     };
 
     static constexpr std::size_t kAudioCapacityFrames = 32768;
@@ -108,6 +118,12 @@ private:
     };
     bool requestState(bool save, const std::string& path);
     void processStateRequests();
+    struct CheatRequest {
+        std::vector<std::pair<bool, std::string>> cheats;
+        bool done = false;
+        bool success = false;
+    };
+    void processCheatRequests();
     bool writeStateFile(const std::string& path);
     bool readStateFile(const std::string& path);
     void markStartup(bool success, const std::string& message);
@@ -169,7 +185,10 @@ private:
     std::atomic<bool> gameLoaded_{false};
     std::mutex stateMutex_;
     std::condition_variable stateCondition_;
-    StateRequest* pendingState_ = nullptr;
+    // Shared ownership: if a blocking request times out, the emulation
+    // thread may still hold the request; it must never dangle.
+    std::shared_ptr<StateRequest> pendingState_;
+    std::shared_ptr<CheatRequest> pendingCheats_;
     std::mutex optionMutex_;
     std::unordered_map<std::string, std::string> options_;
     std::atomic<bool> optionsUpdated_{false};

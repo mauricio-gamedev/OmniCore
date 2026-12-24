@@ -213,35 +213,35 @@ bool LibretroHost::requestState(bool save, const std::string& path) {
         setMessage("PSP: o jogo ainda não está rodando para salvar/carregar estado.");
         return false;
     }
-    StateRequest request;
-    request.save = save;
-    request.path = path;
+    auto request = std::make_shared<StateRequest>();
+    request->save = save;
+    request->path = path;
     std::unique_lock<std::mutex> lock(stateMutex_);
     if (pendingState_ != nullptr) {
         setMessage("PSP: já existe uma operação de estado em andamento.");
         return false;
     }
-    pendingState_ = &request;
+    pendingState_ = request;
     const bool completed = stateCondition_.wait_for(
         lock, std::chrono::seconds(20), [&] {
-            return request.done || stopRequested_.load(std::memory_order_acquire);
+            return request->done || stopRequested_.load(std::memory_order_acquire);
         });
-    if (pendingState_ == &request) pendingState_ = nullptr;
-    if (!completed || !request.done) {
+    if (pendingState_ == request) pendingState_.reset();
+    if (!completed || !request->done) {
         setMessage("PSP: a operação de estado não concluiu a tempo.");
         return false;
     }
-    return request.success;
+    return request->success;
 }
 
 // Runs only on the emulation thread, between retro_run calls (also while
 // paused), so serialize/unserialize never race the core.
 void LibretroHost::processStateRequests() {
-    StateRequest* request = nullptr;
+    std::shared_ptr<StateRequest> request;
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
         request = pendingState_;
-        pendingState_ = nullptr;
+        pendingState_.reset();
     }
     if (!request) return;
     bool success = false;
@@ -251,6 +251,70 @@ void LibretroHost::processStateRequests() {
         success = writeStateFile(request->path);
     } else {
         success = readStateFile(request->path);
+    }
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        request->success = success;
+        request->done = true;
+    }
+    stateCondition_.notify_all();
+}
+
+bool LibretroHost::applyCheats(
+    const std::vector<std::pair<bool, std::string>>& cheats) {
+    if (!running_.load(std::memory_order_acquire) ||
+        !gameLoaded_.load(std::memory_order_acquire)) {
+        setMessage("PSP: o jogo ainda não está rodando para aplicar cheats.");
+        return false;
+    }
+    auto request = std::make_shared<CheatRequest>();
+    request->cheats = cheats;
+    std::unique_lock<std::mutex> lock(stateMutex_);
+    if (pendingCheats_ != nullptr) {
+        setMessage("PSP: já existe uma aplicação de cheats em andamento.");
+        return false;
+    }
+    pendingCheats_ = request;
+    const bool completed = stateCondition_.wait_for(
+        lock, std::chrono::seconds(15), [&] {
+            return request->done || stopRequested_.load(std::memory_order_acquire);
+        });
+    if (pendingCheats_ == request) pendingCheats_.reset();
+    if (!completed || !request->done) {
+        setMessage("PSP: a aplicação de cheats não concluiu a tempo.");
+        return false;
+    }
+    return request->success;
+}
+
+// Runs only on the emulation thread, between retro_run calls (also while
+// paused). PPSSPP's libretro cheat API rewrites its own per-game cheat
+// file and re-runs its CWCheat engine; the app keeps the named master
+// list separately so cheat names are never lost.
+void LibretroHost::processCheatRequests() {
+    std::shared_ptr<CheatRequest> request;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        request = pendingCheats_;
+        pendingCheats_.reset();
+    }
+    if (!request) return;
+    bool success = false;
+    if (!gameLoaded_.load(std::memory_order_acquire)) {
+        setMessage("PSP: nenhum jogo carregado para aplicar cheats.");
+    } else if (!api_.cheatReset || !api_.cheatSet) {
+        setMessage("PSP: este core não expõe a API de cheats (retro_cheat_set ausente).");
+    } else {
+        api_.cheatReset();
+        unsigned index = 0;
+        for (const auto& [enabled, code] : request->cheats) {
+            if (!code.empty()) {
+                api_.cheatSet(index, enabled, code.c_str());
+            }
+            ++index;
+        }
+        success = true;
+        setMessage("Cheats aplicados.");
     }
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
@@ -380,6 +444,10 @@ bool LibretroHost::loadApi() {
         dlsym(api_.handle, "retro_serialize"));
     api_.unserialize = reinterpret_cast<decltype(api_.unserialize)>(
         dlsym(api_.handle, "retro_unserialize"));
+    api_.cheatReset = reinterpret_cast<decltype(api_.cheatReset)>(
+        dlsym(api_.handle, "retro_cheat_reset"));
+    api_.cheatSet = reinterpret_cast<decltype(api_.cheatSet)>(
+        dlsym(api_.handle, "retro_cheat_set"));
     if (api_.apiVersion() != 1) {
         setMessage("Versão da ABI libretro do PPSSPP incompatível.");
         resetApi();
@@ -628,8 +696,9 @@ void LibretroHost::presentFrame() {
     if (scaleX < 1.0f || scaleY < 1.0f) {
         glEnable(GL_SCISSOR_TEST);
         if (scaleX < 1.0f) {
-            const GLsizei bar =
-                static_cast<GLsizei>((1.0f - scaleX) * 0.5f * surfaceWidth);
+            // Ceil so rounding never leaves a 1px stale strip uncleared.
+            const GLsizei bar = static_cast<GLsizei>(std::ceil(
+                (1.0f - scaleX) * 0.5f * static_cast<float>(surfaceWidth)));
             if (bar > 0) {
                 glScissor(0, 0, bar, surfaceHeight);
                 glClear(GL_COLOR_BUFFER_BIT);
@@ -637,8 +706,8 @@ void LibretroHost::presentFrame() {
                 glClear(GL_COLOR_BUFFER_BIT);
             }
         } else {
-            const GLsizei bar =
-                static_cast<GLsizei>((1.0f - scaleY) * 0.5f * surfaceHeight);
+            const GLsizei bar = static_cast<GLsizei>(std::ceil(
+                (1.0f - scaleY) * 0.5f * static_cast<float>(surfaceHeight)));
             if (bar > 0) {
                 glScissor(0, 0, surfaceWidth, bar);
                 glClear(GL_COLOR_BUFFER_BIT);
@@ -979,6 +1048,10 @@ void LibretroHost::registerOptions(const retro_variable* variables) {
     options_["ppsspp_frameskip"] = "disabled";
     options_["ppsspp_auto_frameskip"] = "disabled";
     options_["ppsspp_cropto16x9"] = "disabled";
+    // CWCheat engine on: the app drives it through retro_cheat_set and
+    // an empty cheat list costs nothing. Without this the core option
+    // default ("disabled") would silently ignore every cheat.
+    options_["ppsspp_cheats"] = "enabled";
     // PPSSPP 2.0 removed the ppsspp_lazy_texture_caching and
     // ppsspp_gpu_hardware_transform libretro options; do not set them.
 }
@@ -993,7 +1066,7 @@ void LibretroHost::updateCoreOptions(
         "ppsspp_software_rendering", "ppsspp_frameskip",
         "ppsspp_auto_frameskip", "ppsspp_cropto16x9",
         "ppsspp_inflight_frames", "ppsspp_cache_iso", "ppsspp_fast_memory",
-        "ppsspp_io_timing_method",
+        "ppsspp_io_timing_method", "ppsspp_cheats",
     };
     bool changed = false;
     {
@@ -1047,9 +1120,15 @@ std::string LibretroHost::perfStats() {
 
 const char* LibretroHost::optionValue(const char* key) {
     if (!key) return nullptr;
+    // Copy under the lock into thread-local storage: returning the map
+    // value's c_str() would dangle as soon as updateCoreOptions (UI
+    // thread) assigns a new value while the core reads the pointer.
+    thread_local std::string valueCopy;
     std::lock_guard<std::mutex> lock(optionMutex_);
     auto found = options_.find(key);
-    return found == options_.end() ? nullptr : found->second.c_str();
+    if (found == options_.end()) return nullptr;
+    valueCopy = found->second;
+    return valueCopy.c_str();
 }
 
 bool LibretroHost::environment(unsigned cmd, void* data) {
@@ -1263,6 +1342,7 @@ void LibretroHost::run() {
             bool havePreviousFrame = false;
             while (!stopRequested_.load(std::memory_order_acquire)) {
                 processStateRequests();
+                processCheatRequests();
                 if (paused_.load(std::memory_order_acquire)) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(8));
                     nextFrame = std::chrono::steady_clock::now();

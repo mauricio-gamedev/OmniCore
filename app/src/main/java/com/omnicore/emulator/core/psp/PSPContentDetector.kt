@@ -2,6 +2,7 @@ package com.omnicore.emulator.core.psp
 
 import android.content.Context
 import android.net.Uri
+import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -33,6 +34,10 @@ object PSPContentDetector {
     private const val PVD_ROOT_RECORD_OFFSET = 156
     private const val PVD_LOGICAL_BLOCK_SIZE_OFFSET = 128
     private const val MAX_ROOT_BYTES = 256 * 1024
+    private const val MAX_UMD_DATA_BYTES = 4096
+    private const val MAX_SFO_BYTES = 256 * 1024
+    private const val PBP_HEADER_BYTES = 40
+    private val DISC_ID_PATTERN = Regex("[A-Z]{4}-?[0-9]{5}")
 
     private const val CSO_HEADER_BYTES = 24
     private const val CSO_MIN_BLOCK_BYTES = 2048
@@ -54,6 +59,144 @@ object PSPContentDetector {
                 }
             } ?: false
         }.getOrDefault(false)
+    }
+
+    /**
+     * Real disc id ("ULUS-12345") of a prepared PSP image, used to match
+     * the correct cheat.db section. ISO/CSO carry it in UMD_DATA.BIN at
+     * the ISO9660 root; PBP carries DISC_ID in its PARAM.SFO. Bounded
+     * reads only; null when the id cannot be proven from the content.
+     */
+    fun readDiscId(file: File): String? = runCatching {
+        when (file.extension.lowercase()) {
+            "iso", "cso" -> FileInputStream(file).channel.use { channel ->
+                val reader = if (file.extension.equals("iso", true)) {
+                    SectorReader { lba -> readAt(channel, lba * SECTOR, SECTOR.toInt()) }
+                } else {
+                    csoSectorReader(channel) ?: return@use null
+                }
+                val umdData = rootRecords(reader)
+                    .firstOrNull { !it.isDirectory && it.name == "UMD_DATA.BIN" }
+                    ?: return@use null
+                val bytes = readFileBytes(reader, umdData, MAX_UMD_DATA_BYTES)
+                    ?: return@use null
+                val text = bytes.toString(Charsets.US_ASCII)
+                DISC_ID_PATTERN.find(text)?.value?.let { PSPCheats.normalizeDiscId(it) }
+            }
+            "pbp" -> readPbpDiscId(file)
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun readPbpDiscId(file: File): String? {
+        FileInputStream(file).channel.use { channel ->
+            val header = readAt(channel, 0L, PBP_HEADER_BYTES) ?: return null
+            if (header.size < PBP_HEADER_BYTES) return null
+            if (header[0].toInt() != 0 ||
+                header.copyOfRange(1, 4).toString(Charsets.US_ASCII) != "PBP"
+            ) return null
+            // PBP header: magic, version, then 8 section offsets;
+            // PARAM.SFO is the first section.
+            val sfoOffset = littleEndianUInt32(header, 8)
+            val sfoEnd = littleEndianUInt32(header, 12)
+            if (sfoOffset <= 0L || sfoEnd <= sfoOffset) return null
+            val sfoSize = (sfoEnd - sfoOffset).coerceAtMost(MAX_SFO_BYTES.toLong()).toInt()
+            val sfo = readAt(channel, sfoOffset, sfoSize) ?: return null
+            return parseSfoDiscId(sfo)
+        }
+    }
+
+    /** Minimal PARAM.SFO reader: finds the DISC_ID string entry. */
+    private fun parseSfoDiscId(sfo: ByteArray): String? {
+        if (sfo.size < 20) return null
+        if (sfo[0].toInt() != 0 ||
+            sfo.copyOfRange(1, 4).toString(Charsets.US_ASCII) != "PSF"
+        ) return null
+        val keyTable = littleEndianUInt32(sfo, 8).toInt()
+        val dataTable = littleEndianUInt32(sfo, 12).toInt()
+        val entries = littleEndianUInt32(sfo, 16).toInt()
+        if (entries < 0 || entries > 512) return null
+        for (index in 0 until entries) {
+            val entry = 20 + index * 16
+            if (entry + 16 > sfo.size) break
+            val keyOffset = littleEndianUInt16(sfo, entry)
+            val dataLength = littleEndianUInt32(sfo, entry + 4).toInt()
+            val dataOffset = littleEndianUInt32(sfo, entry + 12).toInt()
+            val keyStart = keyTable + keyOffset
+            if (keyStart < 0 || keyStart >= sfo.size) continue
+            val keyEnd = (keyStart until min(sfo.size, keyStart + 64))
+                .firstOrNull { sfo[it].toInt() == 0 } ?: continue
+            val key = sfo.copyOfRange(keyStart, keyEnd).toString(Charsets.US_ASCII)
+            if (key != "DISC_ID") continue
+            val valueStart = dataTable + dataOffset
+            if (valueStart < 0 || valueStart >= sfo.size || dataLength <= 0) return null
+            val valueEnd = min(sfo.size, valueStart + min(dataLength, 32))
+            val value = sfo.copyOfRange(valueStart, valueEnd)
+                .toString(Charsets.US_ASCII).trim { it.code == 0 || it.isWhitespace() }
+            return PSPCheats.normalizeDiscId(value)
+        }
+        return null
+    }
+
+    private fun rootRecords(reader: SectorReader): List<IsoRecord> {
+        val pvd = reader.readSector(PVD_LBA) ?: return emptyList()
+        if (!hasIso9660Pvd(pvd)) return emptyList()
+        val root = directoryRecord(pvd, PVD_ROOT_RECORD_OFFSET) ?: return emptyList()
+        if (root.extentLba <= 0L || root.dataLength <= 0) return emptyList()
+        val wantedBytes = min(root.dataLength, MAX_ROOT_BYTES)
+        val rootBytes = ByteArray(wantedBytes)
+        var copied = 0
+        var lba = root.extentLba
+        while (copied < wantedBytes) {
+            val sector = reader.readSector(lba) ?: return emptyList()
+            val chunk = min(sector.size, wantedBytes - copied)
+            sector.copyInto(rootBytes, copied, 0, chunk)
+            copied += chunk
+            lba++
+        }
+        return parseDirectoryRecords(rootBytes)
+    }
+
+    private fun readFileBytes(
+        reader: SectorReader,
+        record: IsoRecord,
+        maxBytes: Int
+    ): ByteArray? {
+        val wanted = min(record.dataLength, maxBytes)
+        if (wanted <= 0) return null
+        val output = ByteArray(wanted)
+        var copied = 0
+        var lba = record.extentLba
+        while (copied < wanted) {
+            val sector = reader.readSector(lba) ?: return null
+            val chunk = min(sector.size, wanted - copied)
+            sector.copyInto(output, copied, 0, chunk)
+            copied += chunk
+            lba++
+        }
+        return output
+    }
+
+    private fun parseDirectoryRecords(bytes: ByteArray): List<IsoRecord> {
+        val records = mutableListOf<IsoRecord>()
+        var offset = 0
+        while (offset < bytes.size) {
+            val recordLength = bytes[offset].toInt() and 0xFF
+            if (recordLength == 0) {
+                val nextSector = ((offset / SECTOR.toInt()) + 1) * SECTOR.toInt()
+                if (nextSector <= offset) break
+                offset = nextSector
+                continue
+            }
+            if (offset + recordLength > bytes.size) break
+            directoryRecord(bytes, offset)?.let { record ->
+                records += record.copy(
+                    name = record.name.substringBefore(';').uppercase()
+                )
+            }
+            offset += recordLength
+        }
+        return records
     }
 
     private fun interface SectorReader {
@@ -247,6 +390,8 @@ object PSPContentDetector {
                     if (count <= 0) break
                     produced += count
                 }
+                // A stream that ends early must not pass as a full block:
+                // zero padding would fabricate disc sectors.
                 if (produced == expectedBytes) return output
             } catch (_: Exception) {
                 // Fall through to the other wrapper mode / explicit-only.

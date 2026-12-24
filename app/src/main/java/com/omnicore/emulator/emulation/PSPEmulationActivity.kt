@@ -31,6 +31,11 @@ import android.widget.Spinner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import android.net.Uri
+import android.widget.EditText
+import android.widget.ScrollView
+import com.omnicore.emulator.core.psp.PSPCheats
+import com.omnicore.emulator.core.psp.PSPContentDetector
 import com.omnicore.emulator.core.psp.PSPNativeBridge
 import com.omnicore.emulator.core.psp.PSPRomPreparer
 import com.omnicore.emulator.core.psp.PSPSmartProfile
@@ -73,6 +78,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     private var statusVisible = true
     private var lastNativeMessage = ""
     private var storagePaths: PSPStorage.Paths? = null
+    @Volatile private var discId: String? = null
+    @Volatile private var cheatGameTitle: String = ""
     private var preparedRom: File? = null
     @Volatile private var preparationFinished = false
 
@@ -224,6 +231,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             val result = runCatching {
                 val paths = PSPStorage.prepare(this)
                 val rom = PSPRomPreparer.prepare(this, game, paths).getOrThrow()
+                discId = PSPContentDetector.readDiscId(rom)
+                    ?: manualDiscId(game.id)
                 paths to rom
             }
             runOnUiThread {
@@ -282,7 +291,21 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 PSPNativeBridge.stop()
                 success = false
             }
-            if (success) PSPNativeBridge.setPaused(!activityResumed || manualPaused)
+            if (success) {
+                // Reapply the saved CWCheat list for this disc, like
+                // PPSSPP does with Enable Cheats on.
+                val id = discId
+                val cheatPaths = storagePaths
+                if (id != null && cheatPaths != null) {
+                    val saved = PSPCheats.load(cheatPaths.cheats, id)
+                    if (saved.isNotEmpty()) {
+                        PSPNativeBridge.applyCheats(
+                            saved.map { it.enabled to it.codeString() }
+                        )
+                    }
+                }
+                PSPNativeBridge.setPaused(!activityResumed || manualPaused)
+            }
 
             runOnUiThread {
                 startupInProgress = false
@@ -332,7 +355,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     if (perfVisible) "Ocultar medidor de desempenho"
                     else "Mostrar medidor de desempenho"
                 )
-                menu.add(0, MENU_EXIT, 10, "Sair do jogo")
+                menu.add(0, MENU_CHEATS, 10, "Cheats (CWCheat)")
+                menu.add(0, MENU_EXIT, 11, "Sair do jogo")
             }
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
@@ -413,6 +437,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         ).show()
                         true
                     }
+                    MENU_CHEATS -> { showCheatsDialog(); true }
                     MENU_EXIT -> { finish(); true }
                     else -> false
                 }
@@ -514,6 +539,280 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 ).show()
             }
         }
+    }
+
+    // ---- CWCheat ---------------------------------------------------------
+
+    private fun manualDiscId(gameId: String): String? =
+        getSharedPreferences("psp_cheats", Context.MODE_PRIVATE)
+            .getString("disc_id_$gameId", null)
+            ?.let { PSPCheats.normalizeDiscId(it) }
+
+    private fun pauseForDialog() {
+        controls.releaseAll()
+        PSPNativeBridge.releasePhysicalInput()
+        if (started) PSPNativeBridge.setPaused(true)
+    }
+
+    private fun restoreAfterDialog() {
+        if (started && !destroyed) {
+            PSPNativeBridge.setPaused(manualPaused || !activityResumed || controls.isEditMode())
+        }
+    }
+
+    private fun showCheatsDialog() {
+        val paths = storagePaths
+        if (paths == null) {
+            Toast.makeText(this, "O jogo ainda está preparando.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val id = discId
+        if (id == null) {
+            // Without a proven disc id we cannot match a cheat.db section
+            // safely; let the user type the id consciously instead of
+            // guessing a region.
+            pauseForDialog()
+            val input = EditText(this).apply {
+                hint = "Ex.: ULUS-12345"
+                setSingleLine(true)
+            }
+            AlertDialog.Builder(this)
+                .setTitle("ID do jogo não detectado")
+                .setMessage(
+                    "Não consegui ler o ID deste jogo no conteúdo. " +
+                        "Informe o ID exato (com a região certa) para usar cheats."
+                )
+                .setView(input)
+                .setPositiveButton("Salvar ID") { _, _ ->
+                    val normalized = PSPCheats.normalizeDiscId(input.text.toString())
+                    if (normalized == null) {
+                        Toast.makeText(this, "ID inválido. Use o formato ULUS-12345.", Toast.LENGTH_LONG).show()
+                        restoreAfterDialog()
+                    } else {
+                        discId = normalized
+                        getSharedPreferences("psp_cheats", Context.MODE_PRIVATE).edit()
+                            .putString("disc_id_${currentGame.id}", normalized).apply()
+                        showCheatsDialog()
+                    }
+                }
+                .setNegativeButton("Cancelar") { _, _ -> restoreAfterDialog() }
+                .setOnCancelListener { restoreAfterDialog() }
+                .show()
+            return
+        }
+
+        pauseForDialog()
+        var cheatDialog: AlertDialog? = null
+        val cheats = PSPCheats.load(paths.cheats, id).toMutableList()
+        val density = resources.displayMetrics.density
+        val padding = (16 * density).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, padding, padding, padding)
+        }
+        layout.addView(TextView(this).apply {
+            text = buildString {
+                append("Jogo: ").append(id)
+                if (cheatGameTitle.isNotBlank()) append(" • ").append(cheatGameTitle)
+                append("\n")
+                append(
+                    if (cheats.isEmpty()) {
+                        "Nenhum cheat ainda. Importe seu cheat.db ou adicione um manual."
+                    } else {
+                        "${cheats.count { it.enabled }} de ${cheats.size} cheats ligados. " +
+                            "Tocar liga/desliga na hora; segurar remove."
+                    }
+                )
+            }
+            textSize = 13f
+        })
+        cheats.forEachIndexed { index, cheat ->
+            val box = CheckBox(this).apply {
+                text = cheat.name
+                isChecked = cheat.enabled
+                setOnCheckedChangeListener { _, checked ->
+                    cheats[index] = cheats[index].copy(enabled = checked)
+                    persistAndApplyCheats(paths, id, cheats)
+                }
+                setOnLongClickListener {
+                    AlertDialog.Builder(this@PSPEmulationActivity)
+                        .setTitle("Remover cheat?")
+                        .setMessage(cheat.name)
+                        .setPositiveButton("Remover") { _, _ ->
+                            cheats.removeAt(index)
+                            persistAndApplyCheats(paths, id, cheats)
+                            // Close the list: row indices shifted, and a
+                            // stale row must never toggle the wrong cheat.
+                            cheatDialog?.dismiss()
+                            restoreAfterDialog()
+                            Toast.makeText(
+                                this@PSPEmulationActivity,
+                                "Cheat removido.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                    true
+                }
+            }
+            layout.addView(box)
+        }
+        val scroll = ScrollView(this).apply { addView(layout) }
+        cheatDialog = AlertDialog.Builder(this)
+            .setTitle("Cheats (CWCheat)")
+            .setView(scroll)
+            .setPositiveButton("Importar cheat.db") { _, _ -> pickCheatDatabase() }
+            .setNeutralButton("Adicionar manual") { _, _ -> showManualCheatDialog(paths, id, cheats) }
+            .setNegativeButton("Fechar") { _, _ -> restoreAfterDialog() }
+            .setOnCancelListener { restoreAfterDialog() }
+            .show()
+    }
+
+    private fun persistAndApplyCheats(
+        paths: PSPStorage.Paths,
+        id: String,
+        cheats: List<PSPCheats.Cheat>
+    ) {
+        val snapshot = cheats.toList()
+        worker.execute {
+            PSPCheats.save(paths.cheats, id, cheatGameTitle, snapshot)
+            if (started) {
+                val ok = PSPNativeBridge.applyCheats(
+                    snapshot.map { it.enabled to it.codeString() }
+                )
+                if (!ok) {
+                    val message = PSPNativeBridge.lastMessage()
+                    runOnUiThread {
+                        if (!destroyed) {
+                            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pickCheatDatabase() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        runCatching { startActivityForResult(intent, REQUEST_CHEAT_DB) }
+            .onFailure {
+                Toast.makeText(this, "Nenhum seletor de arquivos disponível.", Toast.LENGTH_LONG).show()
+                restoreAfterDialog()
+            }
+    }
+
+    @Deprecated("Activity result kept simple for the isolated PSP process")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_CHEAT_DB) return
+        val uri: Uri? = data?.data
+        val paths = storagePaths
+        val id = discId
+        if (resultCode != RESULT_OK || uri == null || paths == null || id == null) {
+            restoreAfterDialog()
+            return
+        }
+        Toast.makeText(this, "Importando cheat.db…", Toast.LENGTH_SHORT).show()
+        worker.execute {
+            val outcome = runCatching {
+                val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                    val buffer = ByteArray(PSPCheats.MAX_DATABASE_BYTES + 1)
+                    var total = 0
+                    while (total < buffer.size) {
+                        val read = input.read(buffer, total, buffer.size - total)
+                        if (read < 0) break
+                        total += read
+                    }
+                    require(total <= PSPCheats.MAX_DATABASE_BYTES) {
+                        "cheat.db maior que ${PSPCheats.MAX_DATABASE_BYTES / (1024 * 1024)} MB."
+                    }
+                    buffer.copyOf(total)
+                } ?: error("Não foi possível abrir o arquivo escolhido.")
+                val result = PSPCheats.parseDatabase(PSPCheats.decodeDatabase(bytes), id)
+                if (result.cheats.isEmpty()) {
+                    "Nenhum cheat para $id nesse arquivo " +
+                        "(${result.sectionsSeen} jogos no banco). Confira a região do jogo."
+                } else {
+                    if (result.gameTitle.isNotBlank()) cheatGameTitle = result.gameTitle
+                    val existing = PSPCheats.load(paths.cheats, id)
+                    val merged = PSPCheats.merge(existing, result.cheats)
+                    PSPCheats.save(paths.cheats, id, cheatGameTitle, merged)
+                    if (started) {
+                        PSPNativeBridge.applyCheats(
+                            merged.map { it.enabled to it.codeString() }
+                        )
+                    }
+                    buildString {
+                        append("${result.cheats.size} cheats importados para $id")
+                        if (result.malformedLines > 0) {
+                            append(" (${result.malformedLines} linhas inválidas ignoradas)")
+                        }
+                        if (result.truncated) append(" — lista truncada no limite de segurança")
+                        append(". Abra Cheats no menu para ligar.")
+                    }
+                }
+            }
+            runOnUiThread {
+                restoreAfterDialog()
+                if (destroyed) return@runOnUiThread
+                Toast.makeText(
+                    this,
+                    outcome.getOrElse { it.message ?: "Falha ao importar o cheat.db." },
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun showManualCheatDialog(
+        paths: PSPStorage.Paths,
+        id: String,
+        cheats: MutableList<PSPCheats.Cheat>
+    ) {
+        val density = resources.displayMetrics.density
+        val padding = (16 * density).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, padding, padding, padding)
+        }
+        val nameInput = EditText(this).apply {
+            hint = "Nome do cheat"
+            setSingleLine(true)
+        }
+        val codeInput = EditText(this).apply {
+            hint = "_L 0x20001000 0x00000001"
+            minLines = 3
+        }
+        layout.addView(nameInput)
+        layout.addView(codeInput)
+        AlertDialog.Builder(this)
+            .setTitle("Cheat manual (CWCheat)")
+            .setView(layout)
+            .setPositiveButton("Adicionar") { _, _ ->
+                val cheat = PSPCheats.manualCheat(
+                    nameInput.text.toString(),
+                    codeInput.text.toString()
+                )
+                if (cheat == null) {
+                    Toast.makeText(
+                        this,
+                        "Código inválido. Use linhas _L 0xADDR 0xVALOR.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    cheats += cheat
+                    persistAndApplyCheats(paths, id, cheats)
+                    Toast.makeText(this, "Cheat adicionado e ligado.", Toast.LENGTH_SHORT).show()
+                }
+                restoreAfterDialog()
+            }
+            .setNegativeButton("Cancelar") { _, _ -> restoreAfterDialog() }
+            .setOnCancelListener { restoreAfterDialog() }
+            .show()
     }
 
     /**
@@ -959,6 +1258,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         private const val MENU_EDIT_TOGGLE_VISIBLE = 17
         private const val MENU_EDIT_PRESETS = 18
         private const val MENU_PERF = 20
+        private const val MENU_CHEATS = 21
+        private const val REQUEST_CHEAT_DB = 4101
         private const val MENU_EDIT_RESET = 19
 
         private const val EXTRA_GAME_ID = "psp_game_id"
