@@ -1,4 +1,4 @@
-# OmniCore PSP Alpha 4 — savestates, comfort-redesigned touch controls, unified menu
+# OmniCore PSP Alpha 5 — configuration system, perf meter, host optimization
 
 ## Status
 
@@ -7,6 +7,15 @@ Alpha 1 (PPSSPP v1.20.4) corrected PSP image presentation with an OmniCore-owned
 Adaptations required by 2.0.2: the upstream libretro options `ppsspp_lazy_texture_caching` and `ppsspp_gpu_hardware_transform` were removed, so the host no longer sets them; the upstream `b.sh` dropped the `--no-sdl2` flag, so the workflow no longer passes it. All other host core options (`backend=opengl`, `cpu_core=JIT`, internal resolution, frame skipping disabled, crop-to-16:9 disabled, buffer-effect/GPU-readback skips disabled) exist unchanged in 2.0.2.
 
 **Not included:** the standalone PPSSPP 2.0 firmware/XMB features. OmniCore bundles no PSP firmware, ROMs or BIOS, and the host still requests the OpenGL ES libretro context — **Vulkan is not implemented or claimed**. Save states created with the 1.20.4 core may not load on 2.0.2; test with a backup and do not overwrite the only copy.
+
+## Phase 3 (Alpha 5): PSP configuration, perf meter, host optimization
+
+Optimization lives in the OmniCore host, not in a PPSSPP fork; the core is only configured through its real libretro options (verified against `libretro/libretro_core_options.h` at tag v2.0.2; Vulkan-only MSAA and options removed upstream are never offered, and frame skip stays forced off).
+
+- **Configuration system** in the same shape as the other cores (menu ⋮ → Configurações do PSP): presets Desempenho / Equilibrado / Qualidade / Personalizado. Real options: internal resolution (auto/1×/2×), texture filtering, anisotropic filtering, smart 2D filtering, lower resolution for effects, skip buffer effects, skip GPU readbacks, fast memory, I/O timing, full-ISO RAM cache, buffered graphics commands, frame duplication to 60 Hz and low-latency CPU timing. Texture/anisotropic/effects/skip/duplication/latency options apply **live** (the host now reports `GET_VARIABLE_UPDATE` once after a change and PPSSPP re-reads its options in `retro_run`); resolution, ISO cache, fast memory, I/O timing and buffered commands apply on the next game start and the UI says so. A manually chosen pre-Phase-3 resolution migrates to a Custom config. Audit find: the PPSSPP default anisotropic filtering is **16×**; Equilibrado uses 2× and Desempenho turns it off.
+- **Perf meter** (menu toggle, persisted): real presented FPS, average/worst frame work time (retro_run + present + swap), late frames and audio underrun/dropped counts, from relaxed atomic counters with no allocation or locking in the frame path. No frame skip, no inflated numbers.
+- **Host optimizations**: the presenter clears only the letterbox bars (scissored) instead of clearing the whole surface and drawing the game quad over it; audio ring copies are chunked `memcpy` spans instead of per-frame loops in the AAudio callback, with a drift bound that skips stale audio instead of accumulating up to ~0.7s of latency; touch input is deduplicated before crossing JNI (quantized analog, changed buttons only); core debug logs are dropped instead of formatted into logcat. Savestates and the Alpha 4 controls are untouched.
+- No FPS gain is claimed from code alone; the perf meter exists so before/after is measured on device.
 
 ## Phase 2.1 (Alpha 4): touch comfort redesign
 

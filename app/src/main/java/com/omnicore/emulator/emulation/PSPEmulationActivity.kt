@@ -23,7 +23,11 @@ import android.widget.LinearLayout
 import android.app.AlertDialog
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.ArrayAdapter
 import android.widget.CheckBox
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.Spinner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -44,6 +48,9 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: SurfaceView
     private lateinit var controls: PSPGamepadOverlayView
     private lateinit var statusView: TextView
+    private lateinit var perfView: TextView
+    private lateinit var gfxConfig: PSPSettings.Config
+    private var perfVisible = false
 
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { task ->
@@ -86,6 +93,10 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         statusView.visibility = View.VISIBLE
                     }
                 }
+                if (perfVisible) {
+                    val stats = PSPNativeBridge.perfStats()
+                    if (stats.isNotBlank()) perfView.text = stats
+                }
                 if (!PSPNativeBridge.isRunning()) {
                     statusView.text = PSPNativeBridge.lastMessage().ifBlank { "Runtime PSP encerrado." }
                     statusView.visibility = View.VISIBLE
@@ -107,8 +118,9 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             return
         }
         val detectedProfile = PSPSmartProfile.select(this)
-        val savedResolution = PSPSettings.internalResolution(this)
-        smartProfile = when (savedResolution) {
+        gfxConfig = PSPSettings.resolveConfig(this)
+        perfVisible = PSPSettings.perfMeter(this)
+        smartProfile = when (gfxConfig.resolutionMode) {
             1 -> detectedProfile.copy(
                 internalResolution = 1,
                 label = "Resolução manual 1×",
@@ -170,6 +182,24 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             ).apply { topMargin = dp(8) }
         )
 
+        perfView = TextView(this).apply {
+            text = "medindo…"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setBackgroundColor(Color.argb(140, 0, 0, 0))
+            visibility = if (perfVisible) View.VISIBLE else View.GONE
+        }
+        root.addView(
+            perfView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply { topMargin = dp(8); leftMargin = dp(8) }
+        )
+
         val menuButton = TextView(this).apply {
             text = "⋮"
             contentDescription = "Menu do PSP"
@@ -222,7 +252,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
 
         val generation = surfaceGeneration
         startupInProgress = true
-        statusView.text = "PSP • ${smartProfile.label} (${smartProfile.internalResolution}×) • iniciando…"
+        statusView.text = "PSP • ${gfxConfig.preset.label} • ${smartProfile.label} (${smartProfile.internalResolution}×) • iniciando…"
         statusView.setBackgroundColor(Color.argb(185, 12, 16, 29))
         worker.execute {
             var success = false
@@ -236,7 +266,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         romPath = rom.absolutePath,
                         systemDir = paths.system.absolutePath,
                         saveDir = paths.saves.absolutePath,
-                        internalResolution = smartProfile.internalResolution
+                        internalResolution = smartProfile.internalResolution,
+                        coreOptions = gfxConfig.coreOptions(smartProfile.internalResolution)
                     )
                     if (!success) failure = PSPNativeBridge.lastMessage()
                 } else {
@@ -290,13 +321,18 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 menu.add(0, MENU_PAUSE, 0, if (manualPaused) "Continuar jogo" else "Pausar jogo")
                 menu.add(0, MENU_SAVE_STATE, 1, "Salvar estado")
                 menu.add(0, MENU_LOAD_STATE, 2, "Carregar estado")
-                menu.add(0, MENU_GRAPHICS, 3, "Configurações gráficas")
+                menu.add(0, MENU_GRAPHICS, 3, "Configurações do PSP (gráficos e desempenho)")
                 menu.add(0, MENU_CONTROLS_SETTINGS, 4, "Configurar controles touch")
                 menu.add(0, MENU_EDIT_START, 5, "Editar layout dos controles")
                 menu.add(0, MENU_CONTROLS, 6, if (controlsVisible) "Ocultar controles touch" else "Mostrar controles touch")
                 menu.add(0, MENU_STATUS, 7, if (statusVisible) "Ocultar status" else "Mostrar status")
                 menu.add(0, MENU_PROFILE, 8, "Perfil inteligente")
-                menu.add(0, MENU_EXIT, 9, "Sair do jogo")
+                menu.add(
+                    0, MENU_PERF, 9,
+                    if (perfVisible) "Ocultar medidor de desempenho"
+                    else "Mostrar medidor de desempenho"
+                )
+                menu.add(0, MENU_EXIT, 10, "Sair do jogo")
             }
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
@@ -360,6 +396,13 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     MENU_STATUS -> {
                         statusVisible = !statusVisible
                         statusView.visibility = if (statusVisible) View.VISIBLE else View.GONE
+                        true
+                    }
+                    MENU_PERF -> {
+                        perfVisible = !perfVisible
+                        PSPSettings.savePerfMeter(this@PSPEmulationActivity, perfVisible)
+                        perfView.visibility = if (perfVisible) View.VISIBLE else View.GONE
+                        if (perfVisible) perfView.text = "medindo…"
                         true
                     }
                     MENU_PROFILE -> {
@@ -473,17 +516,202 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    /**
+     * PSP configuration in the same shape as the other cores: named
+     * presets (Desempenho/Equilibrado/Qualidade) plus a manual
+     * Personalizado mode. Every option maps to a real PPSSPP 2.0.2
+     * libretro core option. Texture/anisotropic/effects options apply
+     * live; resolution, ISO cache, fast memory, I/O timing and buffered
+     * graphics commands apply on the next game start.
+     */
     private fun showGraphicsSettings() {
-        val options = arrayOf("Automático (perfil inteligente)", "Resolução interna 1× (480×272)", "Resolução interna 2× (960×544)")
-        val current = PSPSettings.internalResolution(this)
-        AlertDialog.Builder(this)
-            .setTitle("Gráficos do PSP")
-            .setSingleChoiceItems(options, current) { dialog, which ->
-                PSPSettings.saveInternalResolution(this, which)
-                Toast.makeText(this, "A resolução será aplicada na próxima inicialização do jogo.", Toast.LENGTH_LONG).show()
-                dialog.dismiss()
+        val density = resources.displayMetrics.density
+        val padding = (16 * density).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, padding, padding, padding)
+        }
+        val current = PSPSettings.resolveConfig(this)
+
+        val presetGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        val presetButtons = PSPSettings.GfxPreset.entries.map { preset ->
+            RadioButton(this).apply {
+                text = "${preset.label} — ${preset.subtitle}"
+                textSize = 14f
+                isChecked = preset == current.preset
+            }.also { presetGroup.addView(it) }
+        }
+        layout.addView(TextView(this).apply {
+            text = "Preset"
+            textSize = 16f
+        })
+        layout.addView(presetGroup)
+        layout.addView(TextView(this).apply {
+            text = "Ajustes abaixo valem para o Personalizado; mexer em qualquer um muda o preset para Personalizado."
+            textSize = 12f
+        })
+
+        fun markCustom() {
+            presetButtons.forEach {
+                it.isChecked = it == presetButtons[PSPSettings.GfxPreset.CUSTOM.ordinal]
             }
-            .setNegativeButton("Fechar", null)
+        }
+
+        fun spinner(label: String, labels: List<String>, selected: Int): Spinner {
+            layout.addView(TextView(this).apply {
+                text = label
+                textSize = 14f
+            })
+            val spinner = Spinner(this).apply {
+                adapter = ArrayAdapter(
+                    this@PSPEmulationActivity,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    labels
+                )
+                setSelection(selected.coerceIn(0, labels.lastIndex))
+                onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                    private var first = true
+                    override fun onItemSelected(
+                        parent: android.widget.AdapterView<*>?, view: View?,
+                        position: Int, id: Long
+                    ) {
+                        if (first) first = false else markCustom()
+                    }
+                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                }
+            }
+            layout.addView(spinner)
+            return spinner
+        }
+
+        fun check(label: String, checked: Boolean, marksCustom: Boolean = true): CheckBox {
+            val box = CheckBox(this).apply {
+                text = label
+                textSize = 14f
+                isChecked = checked
+                setOnCheckedChangeListener { _, _ -> if (marksCustom) markCustom() }
+            }
+            layout.addView(box)
+            return box
+        }
+
+        val resolution = spinner(
+            "Resolução interna (vale ao reiniciar o jogo)",
+            listOf("Automática (perfil inteligente)", "1× (480×272)", "2× (960×544)"),
+            current.resolutionMode
+        )
+        val textureFiltering = spinner(
+            "Filtragem de textura",
+            PSPSettings.TextureFiltering.entries.map { it.label },
+            current.textureFiltering.ordinal
+        )
+        val anisotropicValues = listOf(0, 2, 4, 8, 16)
+        val anisotropic = spinner(
+            "Filtro anisotrópico (texturas em ângulo)",
+            listOf("Desligado", "2×", "4×", "8×", "16×"),
+            anisotropicValues.indexOf(current.anisotropic).coerceAtLeast(0)
+        )
+        val lowerEffects = spinner(
+            "Efeitos em resolução menor (mais leve, pode mudar o visual)",
+            PSPSettings.LowerEffects.entries.map { it.label },
+            current.lowerEffects.ordinal
+        )
+        val ioTiming = spinner(
+            "Temporização de leitura (vale ao reiniciar o jogo)",
+            PSPSettings.IoTiming.entries.map { it.label },
+            current.ioTiming.ordinal
+        )
+        val inflight = spinner(
+            "Buffer de comandos gráficos (vale ao reiniciar o jogo)",
+            listOf("Sem buffer (menos atraso)", "Até 1 quadro", "Até 2 quadros"),
+            current.inflightFrames
+        )
+        val smart2d = check("Filtragem 2D inteligente", current.smart2dFiltering)
+        val skipBuffer = check(
+            "Pular efeitos de buffer (mais rápido; alguns jogos podem não desenhar)",
+            current.skipBufferEffects
+        )
+        val skipReadbacks = check(
+            "Pular leituras da GPU (mais rápido; alguns jogos precisam delas)",
+            current.skipGpuReadbacks
+        )
+        val fastMemory = check(
+            "Memória rápida (vale ao reiniciar; desligue se o jogo travar)",
+            current.fastMemory
+        )
+        val cacheIso = check(
+            "Cache do ISO inteiro na RAM (vale ao reiniciar; usa muita memória)",
+            current.cacheIsoInRam
+        )
+        val frameDuplication = check(
+            "Duplicar quadros até 60 Hz (suaviza jogos de 30 FPS)",
+            current.frameDuplication
+        )
+        val lowLatency = check(
+            "Temporização de baixa latência (menos atraso, um pouco mais de CPU)",
+            current.lowLatencyTiming
+        )
+        val meter = check("Medidor de desempenho na tela", perfVisible, marksCustom = false)
+
+        val scroll = android.widget.ScrollView(this).apply { addView(layout) }
+        AlertDialog.Builder(this)
+            .setTitle("Configurações do PSP")
+            .setView(scroll)
+            .setPositiveButton("Salvar") { _, _ ->
+                val chosenPreset = PSPSettings.GfxPreset.entries[
+                    presetButtons.indexOfFirst { it.isChecked }
+                        .coerceAtLeast(PSPSettings.GfxPreset.BALANCED.ordinal)
+                ]
+                val saved = if (chosenPreset == PSPSettings.GfxPreset.CUSTOM) {
+                    PSPSettings.Config(
+                        preset = PSPSettings.GfxPreset.CUSTOM,
+                        resolutionMode = resolution.selectedItemPosition,
+                        textureFiltering =
+                            PSPSettings.TextureFiltering.entries[textureFiltering.selectedItemPosition],
+                        anisotropic = anisotropicValues[anisotropic.selectedItemPosition],
+                        smart2dFiltering = smart2d.isChecked,
+                        lowerEffects =
+                            PSPSettings.LowerEffects.entries[lowerEffects.selectedItemPosition],
+                        skipBufferEffects = skipBuffer.isChecked,
+                        skipGpuReadbacks = skipReadbacks.isChecked,
+                        fastMemory = fastMemory.isChecked,
+                        ioTiming = PSPSettings.IoTiming.entries[ioTiming.selectedItemPosition],
+                        cacheIsoInRam = cacheIso.isChecked,
+                        inflightFrames = inflight.selectedItemPosition,
+                        frameDuplication = frameDuplication.isChecked,
+                        lowLatencyTiming = lowLatency.isChecked
+                    ).also { PSPSettings.saveCustomConfig(this, it) }
+                } else {
+                    PSPSettings.saveGfxPreset(this, chosenPreset)
+                    PSPSettings.resolveConfig(this)
+                }
+                val restartNeeded = saved.resolutionMode != gfxConfig.resolutionMode ||
+                    saved.cacheIsoInRam != gfxConfig.cacheIsoInRam ||
+                    saved.fastMemory != gfxConfig.fastMemory ||
+                    saved.ioTiming != gfxConfig.ioTiming ||
+                    saved.inflightFrames != gfxConfig.inflightFrames
+                gfxConfig = saved
+                perfVisible = meter.isChecked
+                PSPSettings.savePerfMeter(this, perfVisible)
+                perfView.visibility = if (perfVisible) View.VISIBLE else View.GONE
+                if (started) {
+                    // Live options reach the core on the next frame; the
+                    // host ignores restart-only keys in this update.
+                    PSPNativeBridge.updateCoreOptions(
+                        saved.coreOptions(smartProfile.internalResolution)
+                    )
+                }
+                Toast.makeText(
+                    this,
+                    if (restartNeeded) {
+                        "Configurações salvas. Resolução/cache/memória/buffer valem ao reiniciar o jogo; o resto já foi aplicado."
+                    } else {
+                        "Configurações do PSP aplicadas (${saved.preset.label})."
+                    },
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            .setNegativeButton("Cancelar", null)
             .show()
     }
 
@@ -730,6 +958,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         private const val MENU_EDIT_OPACITY_DOWN = 16
         private const val MENU_EDIT_TOGGLE_VISIBLE = 17
         private const val MENU_EDIT_PRESETS = 18
+        private const val MENU_PERF = 20
         private const val MENU_EDIT_RESET = 19
 
         private const val EXTRA_GAME_ID = "psp_game_id"

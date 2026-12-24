@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace {
@@ -15,6 +16,26 @@ std::string fromJString(JNIEnv* env, jstring value) {
     std::string result(chars);
     env->ReleaseStringUTFChars(value, chars);
     return result;
+}
+
+// Parses the "key=value;key=value" encoding produced by PSPSettings.
+// Values may contain spaces (e.g. "Auto max quality", "Up to 1") but
+// never ';' or '=', which keeps this split unambiguous.
+std::unordered_map<std::string, std::string> parseCoreOptions(const std::string& encoded) {
+    std::unordered_map<std::string, std::string> options;
+    std::size_t start = 0;
+    while (start < encoded.size()) {
+        const std::size_t end = encoded.find(';', start);
+        const std::string pair = encoded.substr(
+            start, end == std::string::npos ? std::string::npos : end - start);
+        const std::size_t equals = pair.find('=');
+        if (equals != std::string::npos && equals > 0 && equals + 1 < pair.size()) {
+            options[pair.substr(0, equals)] = pair.substr(equals + 1);
+        }
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return options;
 }
 }  // namespace
 
@@ -38,7 +59,8 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeStart(
     jstring romPath,
     jstring systemDir,
     jstring saveDir,
-    jint internalResolution) {
+    jint internalResolution,
+    jstring coreOptions) {
     if (!surface) return JNI_FALSE;
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
     if (!window) return JNI_FALSE;
@@ -48,10 +70,25 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeStart(
     config.systemDir = fromJString(env, systemDir);
     config.saveDir = fromJString(env, saveDir);
     config.internalResolution = static_cast<unsigned>(std::clamp(internalResolution, 1, 2));
+    config.coreOptions = parseCoreOptions(fromJString(env, coreOptions));
     const bool valid = !config.romPath.empty() && !config.systemDir.empty() && !config.saveDir.empty();
     const bool started = valid && omnicore::psp::LibretroHost::instance().start(window, std::move(config));
     ANativeWindow_release(window);
     return started ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeUpdateCoreOptions(
+    JNIEnv* env, jobject, jstring coreOptions) {
+    omnicore::psp::LibretroHost::instance().updateCoreOptions(
+        parseCoreOptions(fromJString(env, coreOptions)));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativePerfStats(
+    JNIEnv* env, jobject) {
+    const std::string stats = omnicore::psp::LibretroHost::instance().perfStats();
+    return env->NewStringUTF(stats.c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL
