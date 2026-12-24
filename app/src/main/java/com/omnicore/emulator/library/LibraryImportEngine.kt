@@ -4,10 +4,12 @@ import android.content.Context
 import android.net.Uri
 import com.omnicore.emulator.core.n64.N64RomValidator
 import com.omnicore.emulator.core.ps2.PS2IsoValidator
+import com.omnicore.emulator.core.psp.PSPContentDetector
 import com.omnicore.emulator.model.ConsoleSystem
 import com.omnicore.emulator.model.GameEntry
 import com.omnicore.emulator.storage.Ps1MediaLayout
 import com.omnicore.emulator.storage.Ps1PlaylistMedia
+import com.omnicore.emulator.storage.PSPFolderScanner
 import com.omnicore.emulator.storage.SafGameSource
 import java.util.UUID
 
@@ -16,8 +18,10 @@ import java.util.UUID
  *
  * Import is system-neutral: console filters never blindly force a file to a
  * backend. N64 is signature-detected, PS1 CUE/CCD/M3U media is grouped, PS2 ISO
- * media is content-detected through ISO9660 SYSTEM.CNF/BOOT2, and ambiguous
- * compressed/container extensions remain explicit user choices.
+ * media is content-detected through ISO9660 SYSTEM.CNF/BOOT2, PSP ISO/CSO media
+ * is content-detected through its ISO9660 PSP_GAME/UMD_DATA.BIN root markers,
+ * and containers without a distinguishing proof (such as PBP) remain explicit
+ * user choices.
  */
 object LibraryImportEngine {
     data class Report(
@@ -61,14 +65,35 @@ object LibraryImportEngine {
         treeUri: Uri,
         preferredSystem: ConsoleSystem? = null
     ): Report {
-        val docs = SafGameSource.listDirectChildren(context, treeUri).filterNot { it.isDirectory }
+        // PSP libraries are often arranged in nested per-game folders. Keep the
+        // legacy direct-child scanner unchanged for PS1/N64/PS2, whose media
+        // grouping and relative-path handling depend on the selected folder layout.
+        val docs = (if (preferredSystem == ConsoleSystem.PSP) {
+            PSPFolderScanner.listRecursively(context, treeUri)
+        } else {
+            SafGameSource.listDirectChildren(context, treeUri)
+        }).filterNot { it.isDirectory }
+        // In automatic mode, PSP games nested in per-game subfolders would be
+        // missed by the legacy direct-child scan. Collect only extra ISO/CSO
+        // candidates recursively; classify() content-checks them for PSP and
+        // nothing else, so PS1/N64/PS2 folder semantics stay exactly as before.
+        val nestedPspCandidates = if (preferredSystem == null) {
+            val directUris = docs.map { it.uri.toString() }.toSet()
+            PSPFolderScanner.listRecursively(context, treeUri)
+                .filterNot { it.isDirectory }
+                .filter { it.extension == "iso" || it.extension == "cso" }
+                .filter { it.uri.toString() !in directUris }
+        } else {
+            emptyList()
+        }
         return classify(
             context = context,
             docs = docs,
             folderUri = treeUri.toString(),
             preferredSystem = preferredSystem,
             selectedUris = emptyList(),
-            inheritedWarnings = emptyList()
+            inheritedWarnings = emptyList(),
+            nestedPspCandidates = nestedPspCandidates
         )
     }
 
@@ -78,7 +103,8 @@ object LibraryImportEngine {
         folderUri: String?,
         preferredSystem: ConsoleSystem?,
         selectedUris: List<String>,
-        inheritedWarnings: List<String>
+        inheritedWarnings: List<String>,
+        nestedPspCandidates: List<SafGameSource.Document> = emptyList()
     ): Report {
         val games = mutableListOf<GameEntry>()
         val warnings = inheritedWarnings.toMutableList()
@@ -181,9 +207,34 @@ object LibraryImportEngine {
                 return@forEach
             }
 
-            // .iso is shared by several consoles. Only classify it as PS2 when
-            // ISO9660 SYSTEM.CNF explicitly contains BOOT2. This keeps PS1/PSP/
-            // Wii images from being routed to PCSX2 by extension alone.
+            // An explicit PSP target must win for shared ISO/CSO/PBP suffixes.
+            // Keep PS1/N64/PS2 classification order and legacy media handling intact.
+            if (
+                preferredSystem == ConsoleSystem.PSP &&
+                ConsoleSystem.PSP in RomDetector.candidates(doc.name)
+            ) {
+                games += entry(doc, ConsoleSystem.PSP, folderUri = null)
+                consumed += doc.uri.toString()
+                return@forEach
+            }
+
+            // Automatic mode: a PSP ISO/CSO is recognized by its ISO9660 root
+            // markers (PSP_GAME / UMD_DATA.BIN), never by extension alone. An
+            // explicit non-PSP target chosen by the user still wins, and PS2
+            // media cannot carry PSP root markers, so the PS2 check below is
+            // unaffected.
+            if (
+                preferredSystem == null &&
+                (doc.extension == "iso" || doc.extension == "cso") &&
+                PSPContentDetector.isPlayStationPortableImage(context, doc.uri, doc.name)
+            ) {
+                games += entry(doc, ConsoleSystem.PSP, folderUri = null)
+                consumed += doc.uri.toString()
+                return@forEach
+            }
+
+            // .iso is shared by several consoles. Without an explicit import
+            // target, only classify it as PS2 when SYSTEM.CNF explicitly has BOOT2.
             if (doc.extension == "iso" && PS2IsoValidator.isPlayStation2Iso(context, doc.uri, doc.name)) {
                 games += entry(doc, ConsoleSystem.PLAYSTATION_2, folderUri = null)
                 consumed += doc.uri.toString()
@@ -219,11 +270,27 @@ object LibraryImportEngine {
             }
         }
 
-        val skipped = (docs.size - consumed.size).coerceAtLeast(0)
-        if (games.isEmpty() && warnings.isEmpty()) {
-            warnings += "A pasta não contém ROMs reconhecidas pelos sistemas atuais do OmniCore."
+        // Nested automatic-mode candidates are only ever classified as PSP,
+        // and only when their content proves it. Anything else stays skipped,
+        // exactly as the legacy direct-child scan would have left it.
+        nestedPspCandidates.forEach { doc ->
+            if (doc.uri.toString() in consumed) return@forEach
+            if (PSPContentDetector.isPlayStationPortableImage(context, doc.uri, doc.name)) {
+                games += entry(doc, ConsoleSystem.PSP, folderUri = null)
+                consumed += doc.uri.toString()
+            }
         }
-        return Report(games.distinctBy { it.uri }, docs.size, skipped, warnings.distinct())
+
+        val scanned = docs.size + nestedPspCandidates.size
+        val skipped = (scanned - consumed.size).coerceAtLeast(0)
+        if (games.isEmpty() && warnings.isEmpty()) {
+            warnings += if ((docs + nestedPspCandidates).any { it.extension in AMBIGUOUS_DISC_EXTENSIONS }) {
+                "Há ISO/CSO/PBP, mas o conteúdo não confirmou o console. Escolha PSP (ou o console correto) em “Importar como” e tente novamente."
+            } else {
+                "A pasta não contém ROMs reconhecidas pelos sistemas atuais do OmniCore. Para jogos em subpastas, escolha PSP em “Importar como” para ativar a busca recursiva."
+            }
+        }
+        return Report(games.distinctBy { it.uri }, scanned, skipped, warnings.distinct())
     }
 
     private fun entry(
@@ -242,6 +309,8 @@ object LibraryImportEngine {
 
     private fun cleanTitle(name: String): String =
         name.substringBeforeLast('.', name).replace('_', ' ').trim().ifBlank { name }
+
+    private val AMBIGUOUS_DISC_EXTENSIONS = setOf("iso", "cso", "pbp")
 
     private val EXPLICIT_SYSTEM_EXTENSIONS = setOf("bin", "chd", "cso")
 
