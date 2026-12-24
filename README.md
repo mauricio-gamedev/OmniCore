@@ -20,7 +20,7 @@ OmniCore is a **multi-system Android emulation hub**. Each console owns its runt
 | Stable DEV | **0.9.4** | PS1 gameplay, video, audio and controls device validated |
 | N64 maintenance | **0.10.23 Alpha 24** | Gameplay baseline protected; startup-only audio polish remains non-blocking |
 | PS2 device-test | **0.11.4 Alpha 5** | Corrective build published and CI validated; physical-device retest in progress |
-| PSP candidate | **0.12.0 Alpha 3 preview** | PPSSPP 2.0.2 core (Alpha 2, device-tested) plus Phase 2: PSP savestate slots, fully customizable clean touch controls with layout editor/presets, and a unified PSP config menu; Alpha 3 CI and physical-device validation pending |
+| PSP candidate | **0.12.0 Alpha 4 preview** | PPSSPP 2.0.2 core (Alpha 2, device-tested) plus Phase 2 savestate slots (device-validated) and Phase 2.1 comfort-redesigned touch controls (floating analog stick, dp-sized buttons in thumb arcs, hysteresis multitouch); Alpha 4 CI and physical-device comfort validation pending |
 
 ### Latest milestone — PS2 Alpha 5 corrective build
 
@@ -56,9 +56,9 @@ Optimization is part of the PS2 architecture, not a late-stage add-on. SmartPerf
 
 Alpha 5 keeps the **1.0× minimum quality floor**, keeps cycle skipping disabled, and no longer changes the per-game renderer automatically on a later boot. Renderer changes remain explicit/user-controlled until a safer compatibility-aware policy is proven on hardware.
 
-### PSP Alpha 3 candidate — savestates and customizable touch controls
+### PSP Alpha 4 candidate — savestates and comfort-redesigned touch controls
 
-Alpha 3 (Phase 2) adds real PSP savestates (5 slots per game, atomic writes, executed on the emulation thread between frames via the core's libretro serialize API), a clean fully customizable touch layout (drag any control, per-control size/opacity/visibility, analog deadzone/sensitivity, vibration intensity, presets, persisted layout), and a unified in-game PSP menu (savestates, graphics, controls). It also fixes the bundled-assets marker so PPSSPP 2.0.2 assets actually replace the 1.20.4 ones on upgrade. No Vulkan is implemented or claimed; the host still uses OpenGL ES, and no firmware/ROM/BIOS is bundled.
+Alpha 4 (Phase 2.1) redesigns touch comfort after device feedback: floating analog stick with dynamic recentering and response curve (fixed stick optional), dp-sized buttons in the thumb arcs with non-overlapping touch targets, L/R pills pulled in from the corners, and hysteresis multitouch with system-gesture exclusion. Alpha 3 (Phase 2) added real PSP savestates (5 slots per game, atomic writes, executed on the emulation thread between frames via the core's libretro serialize API), a clean fully customizable touch layout (drag any control, per-control size/opacity/visibility, analog deadzone/sensitivity, vibration intensity, presets, persisted layout), and a unified in-game PSP menu (savestates, graphics, controls). It also fixes the bundled-assets marker so PPSSPP 2.0.2 assets actually replace the 1.20.4 ones on upgrade. No Vulkan is implemented or claimed; the host still uses OpenGL ES, and no firmware/ROM/BIOS is bundled.
 
 ### PSP Alpha 2 candidate — PPSSPP 2.0.2 core update
 

@@ -14,6 +14,7 @@ object PSPSettings {
     private const val KEY_ANALOG_SENSITIVITY = "analog_sensitivity"
     private const val KEY_VIBRATION = "vibration_intensity"
     private const val KEY_PRESET = "control_preset"
+    private const val KEY_ANALOG_FLOATING = "analog_floating"
 
     /** 0 = smart/automatic, 1 = native 480×272, 2 = 2× 960×544. */
     fun internalResolution(context: Context): Int =
@@ -93,6 +94,18 @@ object PSPSettings {
 
     fun saveControlPreset(context: Context, preset: String) {
         prefs(context).edit().putString(KEY_PRESET, preset).apply()
+    }
+
+    /**
+     * Floating analog stick (Phase 2.1, default on): the stick spawns where
+     * the thumb lands in the left zone and follows it. Off = fixed stick at
+     * the saved layout position.
+     */
+    fun analogFloating(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ANALOG_FLOATING, true)
+
+    fun saveAnalogFloating(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ANALOG_FLOATING, enabled).apply()
     }
 
     private fun prefs(context: Context) =

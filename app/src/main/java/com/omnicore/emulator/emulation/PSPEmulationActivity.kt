@@ -525,6 +525,11 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             isChecked = PSPSettings.smartOpacity(this@PSPEmulationActivity)
         }
         layout.addView(smart)
+        val floating = CheckBox(this).apply {
+            text = "Analógico flutuante (nasce onde o polegar toca e segue o dedo)"
+            isChecked = PSPSettings.analogFloating(this@PSPEmulationActivity)
+        }
+        layout.addView(floating)
         val hint = TextView(this).apply {
             text = "Para mover, redimensionar ou ocultar cada botão: menu ⋮ → Editar layout dos controles."
             textSize = 12f
@@ -543,6 +548,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 PSPSettings.saveAnalogDeadzone(this, deadzone.progress)
                 PSPSettings.saveAnalogSensitivity(this, sensitivity.progress + 50)
                 PSPSettings.saveVibrationIntensity(this, vibration.progress)
+                PSPSettings.saveAnalogFloating(this, floating.isChecked)
                 controls.applyControlSettings(opacityValue, sizeValue, smart.isChecked)
             }
             .setNegativeButton("Cancelar", null)

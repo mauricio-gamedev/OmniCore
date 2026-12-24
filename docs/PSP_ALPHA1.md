@@ -1,4 +1,4 @@
-# OmniCore PSP Alpha 3 — savestates, customizable touch controls, unified menu
+# OmniCore PSP Alpha 4 — savestates, comfort-redesigned touch controls, unified menu
 
 ## Status
 
@@ -7,6 +7,15 @@ Alpha 1 (PPSSPP v1.20.4) corrected PSP image presentation with an OmniCore-owned
 Adaptations required by 2.0.2: the upstream libretro options `ppsspp_lazy_texture_caching` and `ppsspp_gpu_hardware_transform` were removed, so the host no longer sets them; the upstream `b.sh` dropped the `--no-sdl2` flag, so the workflow no longer passes it. All other host core options (`backend=opengl`, `cpu_core=JIT`, internal resolution, frame skipping disabled, crop-to-16:9 disabled, buffer-effect/GPU-readback skips disabled) exist unchanged in 2.0.2.
 
 **Not included:** the standalone PPSSPP 2.0 firmware/XMB features. OmniCore bundles no PSP firmware, ROMs or BIOS, and the host still requests the OpenGL ES libretro context — **Vulkan is not implemented or claimed**. Save states created with the 1.20.4 core may not load on 2.0.2; test with a backup and do not overwrite the only copy.
+
+## Phase 2.1 (Alpha 4): touch comfort redesign
+
+Device testing of Alpha 3 confirmed savestates/save-load work well, but the touch controls were still uncomfortable. Audit found the cause: control sizes were fractions of the short screen side, making face buttons ~44dp across with overlapping enlarged touch targets (adjacent centers ~74dp), L/R ~37dp glued to the top corners, and a fixed analog stick the thumb loses when it drifts. Alpha 4 fixes the cause:
+
+- **Floating analog stick** (default; fixed stick remains a setting): spawns where the thumb lands in the left zone (left 44% of the screen, below 58% height, clear of the D-pad), its center follows the thumb past the rim (dynamic recentering, input never drops), gentle response curve (fine at small deflections, full at the rim), small deadzone. The saved layout position is the stick's anchor/ghost and is what the editor drags; size/opacity/hide still apply.
+- **Buttons sized in dp** inside the natural thumb arcs, away from system-gesture edges: face buttons 62dp across with ~88dp between adjacent centers (touch targets no longer overlap), D-pad 54dp, L/R 60dp wide pills pulled in from the corners, analog base 108dp. Touch target is 1.30× the drawn size; pressed feedback is immediate (scale + highlight + short optional vibration).
+- **Multitouch**: per-pointer tracking, slide between buttons with hysteresis (no flicker between neighbors), sliding off every button releases it while keeping the finger tracked for slide-in, releasing one finger never drops another, allocation-free hit testing on the touch path, and system-gesture exclusion rects over the controls and analog zone so Android edge gestures do not steal touches.
+- All Phase 2 customization is preserved (edit mode, per-control size/opacity/visibility, presets, restore, cancel, deadzone/sensitivity/vibration, persisted layout). Users with a saved custom layout keep their positions; applying the "padrão" preset adopts the new default positions.
 
 ## Phase 2 (Alpha 3): savestates and touch controls
 
