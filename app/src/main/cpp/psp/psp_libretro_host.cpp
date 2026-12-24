@@ -12,6 +12,8 @@
 #include <dlfcn.h>
 #include <chrono>
 #include <thread>
+#include <vector>
+#include <unistd.h>
 #include <utility>
 
 namespace omnicore::psp {
@@ -165,6 +167,7 @@ bool LibretroHost::start(ANativeWindow* window, RuntimeConfig config) {
 void LibretroHost::stop() {
     stopRequested_.store(true, std::memory_order_release);
     startupCondition_.notify_all();
+    stateCondition_.notify_all();
     if (thread_.joinable() && thread_.get_id() != std::this_thread::get_id()) {
         thread_.join();
     }
@@ -190,6 +193,144 @@ void LibretroHost::setAnalog(float x, float y) {
     const auto sy = static_cast<std::int16_t>(std::lround(std::clamp(y, -1.0f, 1.0f) * 32767.0f));
     analogX_.store(sx, std::memory_order_release);
     analogY_.store(sy, std::memory_order_release);
+}
+
+bool LibretroHost::saveState(const std::string& path) {
+    return requestState(true, path);
+}
+
+bool LibretroHost::loadState(const std::string& path) {
+    return requestState(false, path);
+}
+
+bool LibretroHost::requestState(bool save, const std::string& path) {
+    if (path.empty()) {
+        setMessage("PSP: caminho do estado inválido.");
+        return false;
+    }
+    if (!running_.load(std::memory_order_acquire) ||
+        !gameLoaded_.load(std::memory_order_acquire)) {
+        setMessage("PSP: o jogo ainda não está rodando para salvar/carregar estado.");
+        return false;
+    }
+    StateRequest request;
+    request.save = save;
+    request.path = path;
+    std::unique_lock<std::mutex> lock(stateMutex_);
+    if (pendingState_ != nullptr) {
+        setMessage("PSP: já existe uma operação de estado em andamento.");
+        return false;
+    }
+    pendingState_ = &request;
+    const bool completed = stateCondition_.wait_for(
+        lock, std::chrono::seconds(20), [&] {
+            return request.done || stopRequested_.load(std::memory_order_acquire);
+        });
+    if (pendingState_ == &request) pendingState_ = nullptr;
+    if (!completed || !request.done) {
+        setMessage("PSP: a operação de estado não concluiu a tempo.");
+        return false;
+    }
+    return request.success;
+}
+
+// Runs only on the emulation thread, between retro_run calls (also while
+// paused), so serialize/unserialize never race the core.
+void LibretroHost::processStateRequests() {
+    StateRequest* request = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        request = pendingState_;
+        pendingState_ = nullptr;
+    }
+    if (!request) return;
+    bool success = false;
+    if (!gameLoaded_.load(std::memory_order_acquire)) {
+        setMessage("PSP: nenhum jogo carregado para salvar/carregar estado.");
+    } else if (request->save) {
+        success = writeStateFile(request->path);
+    } else {
+        success = readStateFile(request->path);
+    }
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        request->success = success;
+        request->done = true;
+    }
+    stateCondition_.notify_all();
+}
+
+bool LibretroHost::writeStateFile(const std::string& path) {
+    if (!api_.serializeSize || !api_.serialize) {
+        setMessage("PSP: este core não expõe savestate (retro_serialize ausente).");
+        return false;
+    }
+    const std::size_t size = api_.serializeSize();
+    if (size == 0 || size > 512u * 1024u * 1024u) {
+        setMessage("PSP: o core reportou um tamanho de estado inválido.");
+        return false;
+    }
+    std::vector<std::uint8_t> buffer(size);
+    if (!api_.serialize(buffer.data(), buffer.size())) {
+        setMessage("PSP: o core recusou salvar o estado agora.");
+        return false;
+    }
+    // Atomic publish: write a sibling temp file, flush it to storage, then
+    // rename over the slot. A crash mid-write never corrupts the old state.
+    const std::string tempPath = path + ".tmp";
+    std::FILE* file = std::fopen(tempPath.c_str(), "wb");
+    if (!file) {
+        setMessage("PSP: não foi possível criar o arquivo de estado.");
+        return false;
+    }
+    const std::size_t written = std::fwrite(buffer.data(), 1, buffer.size(), file);
+    bool ok = written == buffer.size();
+    if (ok && std::fflush(file) != 0) ok = false;
+    if (ok && ::fsync(::fileno(file)) != 0) ok = false;
+    if (std::fclose(file) != 0) ok = false;
+    if (!ok) {
+        std::remove(tempPath.c_str());
+        setMessage("PSP: falha ao gravar o estado (armazenamento).");
+        return false;
+    }
+    if (std::rename(tempPath.c_str(), path.c_str()) != 0) {
+        std::remove(tempPath.c_str());
+        setMessage("PSP: falha ao finalizar o arquivo de estado.");
+        return false;
+    }
+    setMessage("Estado salvo.");
+    return true;
+}
+
+bool LibretroHost::readStateFile(const std::string& path) {
+    if (!api_.unserialize) {
+        setMessage("PSP: este core não expõe savestate (retro_unserialize ausente).");
+        return false;
+    }
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+    if (!file) {
+        setMessage("PSP: slot de estado vazio ou ilegível.");
+        return false;
+    }
+    std::vector<std::uint8_t> buffer;
+    std::uint8_t chunk[64 * 1024];
+    std::size_t read = 0;
+    while ((read = std::fread(chunk, 1, sizeof(chunk), file)) > 0) {
+        buffer.insert(buffer.end(), chunk, chunk + read);
+        if (buffer.size() > 512u * 1024u * 1024u) break;
+    }
+    const bool readError = std::ferror(file) != 0;
+    std::fclose(file);
+    if (readError || buffer.empty() || buffer.size() > 512u * 1024u * 1024u) {
+        setMessage("PSP: arquivo de estado inválido ou grande demais.");
+        return false;
+    }
+    if (!api_.unserialize(buffer.data(), buffer.size())) {
+        setMessage("PSP: o core recusou este estado (incompatível ou corrompido).");
+        return false;
+    }
+    setMessage("Estado carregado.");
+    return true;
 }
 
 std::string LibretroHost::lastMessage() const {
@@ -233,6 +374,12 @@ bool LibretroHost::loadApi() {
     api_.setControllerPortDevice =
         reinterpret_cast<decltype(api_.setControllerPortDevice)>(
             dlsym(api_.handle, "retro_set_controller_port_device"));
+    api_.serializeSize = reinterpret_cast<decltype(api_.serializeSize)>(
+        dlsym(api_.handle, "retro_serialize_size"));
+    api_.serialize = reinterpret_cast<decltype(api_.serialize)>(
+        dlsym(api_.handle, "retro_serialize"));
+    api_.unserialize = reinterpret_cast<decltype(api_.unserialize)>(
+        dlsym(api_.handle, "retro_unserialize"));
     if (api_.apiVersion() != 1) {
         setMessage("Versão da ABI libretro do PPSSPP incompatível.");
         resetApi();
@@ -948,6 +1095,7 @@ void LibretroHost::run() {
                 goto cleanup;
             }
             gameLoaded = true;
+            gameLoaded_.store(true, std::memory_order_release);
         }
 
         if (hwRender_.context_reset) {
@@ -972,6 +1120,7 @@ void LibretroHost::run() {
         {
             auto nextFrame = std::chrono::steady_clock::now();
             while (!stopRequested_.load(std::memory_order_acquire)) {
+                processStateRequests();
                 if (paused_.load(std::memory_order_acquire)) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(8));
                     nextFrame = std::chrono::steady_clock::now();
@@ -1008,7 +1157,9 @@ void LibretroHost::run() {
     }
 
 cleanup:
+    gameLoaded_.store(false, std::memory_order_release);
     running_.store(false, std::memory_order_release);
+    stateCondition_.notify_all();
     // Destroy the graphics context before retro_unload_game deletes it.
     if (hwContextInitialized_ && hwRender_.context_destroy && display_ != EGL_NO_DISPLAY) {
         hwRender_.context_destroy();

@@ -89,3 +89,16 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeSetAnalog(
     JNIEnv*, jobject, jfloat x, jfloat y) {
     omnicore::psp::LibretroHost::instance().setAnalog(x, y);
 }
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeSaveState(
+    JNIEnv* env, jobject, jstring path) {
+    const std::string value = fromJString(env, path);
+    return omnicore::psp::LibretroHost::instance().saveState(value) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeLoadState(
+    JNIEnv* env, jobject, jstring path) {
+    const std::string value = fromJString(env, path);
+    return omnicore::psp::LibretroHost::instance().loadState(value) ? JNI_TRUE : JNI_FALSE;
+}

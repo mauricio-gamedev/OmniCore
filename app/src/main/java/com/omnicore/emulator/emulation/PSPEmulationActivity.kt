@@ -23,6 +23,10 @@ import android.widget.LinearLayout
 import android.app.AlertDialog
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.CheckBox
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.omnicore.emulator.core.psp.PSPNativeBridge
 import com.omnicore.emulator.core.psp.PSPRomPreparer
 import com.omnicore.emulator.core.psp.PSPSmartProfile
@@ -225,7 +229,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             var failure = ""
             try {
                 if (!PSPNativeBridge.hasCore()) {
-                    failure = "PPSSPP v1.20.4 não está no pacote. Verifique a compilação do core."
+                    failure = "PPSSPP v2.0.2 não está no pacote. Verifique a compilação do core."
                 } else if (surface.isValid) {
                     success = PSPNativeBridge.start(
                         surface = surface,
@@ -272,13 +276,28 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
 
     private fun showQuickMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
-            menu.add(0, MENU_PAUSE, 0, if (manualPaused) "Continuar jogo" else "Pausar jogo")
-            menu.add(0, MENU_CONTROLS, 1, if (controlsVisible) "Ocultar controles touch" else "Mostrar controles touch")
-            menu.add(0, MENU_STATUS, 2, if (statusVisible) "Ocultar status" else "Mostrar status")
-            menu.add(0, MENU_PROFILE, 3, "Perfil inteligente")
-            menu.add(0, MENU_GRAPHICS, 4, "Configurações gráficas")
-            menu.add(0, MENU_CONTROLS_SETTINGS, 5, "Configurar controles touch")
-            menu.add(0, MENU_EXIT, 6, "Sair do jogo")
+            if (controls.isEditMode()) {
+                menu.add(0, MENU_EDIT_DONE, 0, "Concluir edição (salvar layout)")
+                menu.add(0, MENU_EDIT_CANCEL, 1, "Cancelar edição")
+                menu.add(0, MENU_EDIT_BIGGER, 2, "Aumentar controle selecionado")
+                menu.add(0, MENU_EDIT_SMALLER, 3, "Diminuir controle selecionado")
+                menu.add(0, MENU_EDIT_OPACITY_UP, 4, "Mais opaco (selecionado)")
+                menu.add(0, MENU_EDIT_OPACITY_DOWN, 5, "Mais transparente (selecionado)")
+                menu.add(0, MENU_EDIT_TOGGLE_VISIBLE, 6, "Ocultar/mostrar selecionado")
+                menu.add(0, MENU_EDIT_PRESETS, 7, "Presets de layout")
+                menu.add(0, MENU_EDIT_RESET, 8, "Restaurar layout padrão")
+            } else {
+                menu.add(0, MENU_PAUSE, 0, if (manualPaused) "Continuar jogo" else "Pausar jogo")
+                menu.add(0, MENU_SAVE_STATE, 1, "Salvar estado")
+                menu.add(0, MENU_LOAD_STATE, 2, "Carregar estado")
+                menu.add(0, MENU_GRAPHICS, 3, "Configurações gráficas")
+                menu.add(0, MENU_CONTROLS_SETTINGS, 4, "Configurar controles touch")
+                menu.add(0, MENU_EDIT_START, 5, "Editar layout dos controles")
+                menu.add(0, MENU_CONTROLS, 6, if (controlsVisible) "Ocultar controles touch" else "Mostrar controles touch")
+                menu.add(0, MENU_STATUS, 7, if (statusVisible) "Ocultar status" else "Mostrar status")
+                menu.add(0, MENU_PROFILE, 8, "Perfil inteligente")
+                menu.add(0, MENU_EXIT, 9, "Sair do jogo")
+            }
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     MENU_PAUSE -> {
@@ -291,6 +310,45 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                             if (manualPaused) "PSP pausado" else "PSP continuando",
                             Toast.LENGTH_SHORT
                         ).show()
+                        true
+                    }
+                    MENU_SAVE_STATE -> { showStateSlots(save = true); true }
+                    MENU_LOAD_STATE -> { showStateSlots(save = false); true }
+                    MENU_GRAPHICS -> { showGraphicsSettings(); true }
+                    MENU_CONTROLS_SETTINGS -> { showControlsSettings(); true }
+                    MENU_EDIT_START -> {
+                        controlsVisible = true
+                        controls.visibility = View.VISIBLE
+                        controls.setEditMode(true)
+                        if (started) PSPNativeBridge.setPaused(true)
+                        Toast.makeText(
+                            this@PSPEmulationActivity,
+                            "Arraste os controles. Use o menu ⋮ para ajustar e concluir.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        true
+                    }
+                    MENU_EDIT_DONE -> {
+                        controls.finishEditMode()
+                        if (started) PSPNativeBridge.setPaused(manualPaused || !activityResumed)
+                        Toast.makeText(this@PSPEmulationActivity, "Layout dos controles salvo.", Toast.LENGTH_SHORT).show()
+                        true
+                    }
+                    MENU_EDIT_CANCEL -> {
+                        controls.cancelEditMode()
+                        if (started) PSPNativeBridge.setPaused(manualPaused || !activityResumed)
+                        Toast.makeText(this@PSPEmulationActivity, "Edição cancelada; layout anterior restaurado.", Toast.LENGTH_SHORT).show()
+                        true
+                    }
+                    MENU_EDIT_BIGGER -> { editSelected { controls.adjustSelectedScale(+0.1f) }; true }
+                    MENU_EDIT_SMALLER -> { editSelected { controls.adjustSelectedScale(-0.1f) }; true }
+                    MENU_EDIT_OPACITY_UP -> { editSelected { controls.adjustSelectedOpacity(+10) }; true }
+                    MENU_EDIT_OPACITY_DOWN -> { editSelected { controls.adjustSelectedOpacity(-10) }; true }
+                    MENU_EDIT_TOGGLE_VISIBLE -> { editSelected { controls.toggleSelectedVisible() }; true }
+                    MENU_EDIT_PRESETS -> { showPresetDialog(); true }
+                    MENU_EDIT_RESET -> {
+                        controls.resetLayout()
+                        Toast.makeText(this@PSPEmulationActivity, "Layout padrão restaurado.", Toast.LENGTH_SHORT).show()
                         true
                     }
                     MENU_CONTROLS -> {
@@ -312,22 +370,106 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         ).show()
                         true
                     }
-                    MENU_GRAPHICS -> {
-                        showGraphicsSettings()
-                        true
-                    }
-                    MENU_CONTROLS_SETTINGS -> {
-                        showControlsSettings()
-                        true
-                    }
-                    MENU_EXIT -> {
-                        finish()
-                        true
-                    }
+                    MENU_EXIT -> { finish(); true }
                     else -> false
                 }
             }
             show()
+        }
+    }
+
+    private fun editSelected(action: () -> Boolean) {
+        if (!action()) {
+            Toast.makeText(this, "Toque em um controle para selecionar primeiro.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showPresetDialog() {
+        val presets = arrayOf("Padrão (confortável)", "Compacto (libera o centro)", "Grande (botões maiores)")
+        val keys = arrayOf("padrao", "compacto", "grande")
+        val current = keys.indexOf(PSPSettings.controlPreset(this)).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Preset de layout")
+            .setSingleChoiceItems(presets, current) { dialog, which ->
+                controls.applyPreset(keys[which])
+                Toast.makeText(this, "Preset aplicado: ${presets[which]}", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    // ---- savestate slots ------------------------------------------------------
+
+    private fun showStateSlots(save: Boolean) {
+        val paths = storagePaths
+        if (!started || paths == null) {
+            Toast.makeText(this, "O jogo ainda não está rodando.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = (1..PSPStorage.MAX_STATE_SLOTS).map { slot ->
+            val file = PSPStorage.stateFile(paths, currentGame.id, slot)
+            if (file.isFile && file.length() > 0L) {
+                val whenText = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
+                    .format(Date(file.lastModified()))
+                val sizeMb = file.length() / (1024.0 * 1024.0)
+                "Slot $slot — $whenText • ${String.format(Locale.US, "%.1f", sizeMb)} MB"
+            } else {
+                "Slot $slot — vazio"
+            }
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(if (save) "Salvar estado" else "Carregar estado")
+            .setItems(labels) { _, which ->
+                val slot = which + 1
+                val file = PSPStorage.stateFile(paths, currentGame.id, slot)
+                if (save && file.isFile && file.length() > 0L) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Sobrescrever o slot $slot?")
+                        .setMessage("O estado atual desse slot será substituído.")
+                        .setPositiveButton("Sobrescrever") { _, _ -> runStateOperation(save = true, slot, file) }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                } else if (!save && (!file.isFile || file.length() <= 0L)) {
+                    Toast.makeText(this, "Slot $slot vazio.", Toast.LENGTH_SHORT).show()
+                } else {
+                    runStateOperation(save, slot, file)
+                }
+            }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    private fun runStateOperation(save: Boolean, slot: Int, file: File) {
+        controls.releaseAll()
+        PSPNativeBridge.releasePhysicalInput()
+        if (started) PSPNativeBridge.setPaused(true)
+        Toast.makeText(
+            this,
+            if (save) "Salvando estado no slot $slot…" else "Carregando estado do slot $slot…",
+            Toast.LENGTH_SHORT
+        ).show()
+        worker.execute {
+            val success = if (save) PSPNativeBridge.saveState(file.absolutePath)
+                else PSPNativeBridge.loadState(file.absolutePath)
+            val message = PSPNativeBridge.lastMessage()
+            runOnUiThread {
+                if (started && !destroyed) {
+                    PSPNativeBridge.setPaused(manualPaused || !activityResumed || controls.isEditMode())
+                }
+                if (destroyed) return@runOnUiThread
+                Toast.makeText(
+                    this,
+                    if (success) {
+                        if (save) "Estado salvo no slot $slot." else "Estado do slot $slot carregado."
+                    } else {
+                        message.ifBlank {
+                            if (save) "Falha ao salvar o estado." else "Falha ao carregar o estado."
+                        }
+                    },
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -352,51 +494,56 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             orientation = LinearLayout.VERTICAL
             setPadding(padding, padding, padding, padding)
         }
-        val opacityLabel = TextView(this).apply { textSize = 14f }
-        val opacity = SeekBar(this).apply {
-            max = 80
-            progress = PSPSettings.controlOpacity(this@PSPEmulationActivity) - 20
+        fun slider(label: String, max: Int, progress: Int, format: (Int) -> String): Pair<TextView, SeekBar> {
+            val text = TextView(this).apply { textSize = 14f }
+            val bar = SeekBar(this).apply {
+                this.max = max
+                this.progress = progress
+            }
+            fun update() { text.text = "$label: ${format(bar.progress)}" }
+            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) = update()
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+            update()
+            layout.addView(text)
+            layout.addView(bar)
+            return text to bar
         }
-        val sizeLabel = TextView(this).apply { textSize = 14f }
-        val size = SeekBar(this).apply {
-            max = 70
-            progress = PSPSettings.controlSize(this@PSPEmulationActivity) - 70
+        val (_, opacity) = slider("Opacidade geral", 80, PSPSettings.controlOpacity(this) - 20) { "${it + 20}%" }
+        val (_, size) = slider("Tamanho geral", 70, PSPSettings.controlSize(this) - 70) { "${it + 70}%" }
+        val (_, deadzone) = slider("Zona morta do analógico", 40, PSPSettings.analogDeadzone(this)) { "$it%" }
+        val (_, sensitivity) = slider(
+            "Sensibilidade do analógico", 150, PSPSettings.analogSensitivity(this) - 50
+        ) { "${it + 50}%" }
+        val (_, vibration) = slider("Vibração ao tocar", 100, PSPSettings.vibrationIntensity(this)) {
+            if (it == 0) "desligada" else "$it%"
         }
-        val smart = android.widget.CheckBox(this).apply {
+        val smart = CheckBox(this).apply {
             text = "Opacidade inteligente (mais discretos quando não usados)"
             isChecked = PSPSettings.smartOpacity(this@PSPEmulationActivity)
         }
-        fun updateLabels() {
-            opacityLabel.text = "Opacidade: ${opacity.progress + 20}%"
-            sizeLabel.text = "Tamanho dos controles: ${size.progress + 70}%"
-        }
-        opacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = updateLabels()
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
-        size.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = updateLabels()
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
-        updateLabels()
-        layout.addView(opacityLabel)
-        layout.addView(opacity)
-        layout.addView(sizeLabel)
-        layout.addView(size)
         layout.addView(smart)
+        val hint = TextView(this).apply {
+            text = "Para mover, redimensionar ou ocultar cada botão: menu ⋮ → Editar layout dos controles."
+            textSize = 12f
+        }
+        layout.addView(hint)
+        val scroll = android.widget.ScrollView(this).apply { addView(layout) }
         AlertDialog.Builder(this)
             .setTitle("Controles touch do PSP")
-            .setView(layout)
+            .setView(scroll)
             .setPositiveButton("Salvar") { _, _ ->
                 val opacityValue = opacity.progress + 20
                 val sizeValue = size.progress + 70
-                val smartValue = smart.isChecked
                 PSPSettings.saveControlOpacity(this, opacityValue)
                 PSPSettings.saveControlSize(this, sizeValue)
-                PSPSettings.saveSmartOpacity(this, smartValue)
-                controls.applyControlSettings(opacityValue, sizeValue, smartValue)
+                PSPSettings.saveSmartOpacity(this, smart.isChecked)
+                PSPSettings.saveAnalogDeadzone(this, deadzone.progress)
+                PSPSettings.saveAnalogSensitivity(this, sensitivity.progress + 50)
+                PSPSettings.saveVibrationIntensity(this, vibration.progress)
+                controls.applyControlSettings(opacityValue, sizeValue, smart.isChecked)
             }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -493,7 +640,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         super.onResume()
         activityResumed = true
         enterImmersiveMode()
-        if (started) PSPNativeBridge.setPaused(manualPaused)
+        if (started) PSPNativeBridge.setPaused(manualPaused || controls.isEditMode())
         else if (::surfaceView.isInitialized) attemptStart()
     }
 
@@ -566,6 +713,18 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         private const val MENU_GRAPHICS = 5
         private const val MENU_CONTROLS_SETTINGS = 6
         private const val MENU_EXIT = 7
+        private const val MENU_SAVE_STATE = 8
+        private const val MENU_LOAD_STATE = 9
+        private const val MENU_EDIT_START = 10
+        private const val MENU_EDIT_DONE = 11
+        private const val MENU_EDIT_CANCEL = 12
+        private const val MENU_EDIT_BIGGER = 13
+        private const val MENU_EDIT_SMALLER = 14
+        private const val MENU_EDIT_OPACITY_UP = 15
+        private const val MENU_EDIT_OPACITY_DOWN = 16
+        private const val MENU_EDIT_TOGGLE_VISIBLE = 17
+        private const val MENU_EDIT_PRESETS = 18
+        private const val MENU_EDIT_RESET = 19
 
         private const val EXTRA_GAME_ID = "psp_game_id"
         private const val EXTRA_GAME_TITLE = "psp_game_title"

@@ -9,6 +9,12 @@ object PSPSettings {
     private const val KEY_CONTROL_OPACITY = "control_opacity"
     private const val KEY_CONTROL_SIZE = "control_size"
     private const val KEY_SMART_OPACITY = "smart_opacity"
+    private const val KEY_CONTROL_LAYOUT = "control_layout_v2"
+    private const val KEY_ANALOG_DEADZONE = "analog_deadzone"
+    private const val KEY_ANALOG_SENSITIVITY = "analog_sensitivity"
+    private const val KEY_VIBRATION = "vibration_intensity"
+    private const val KEY_PRESET = "control_preset"
+
     /** 0 = smart/automatic, 1 = native 480×272, 2 = 2× 960×544. */
     fun internalResolution(context: Context): Int =
         prefs(context).getInt(KEY_INTERNAL_RESOLUTION, 0).coerceIn(0, 2)
@@ -38,6 +44,56 @@ object PSPSettings {
         prefs(context).edit().putBoolean(KEY_SMART_OPACITY, enabled).apply()
     }
 
+    /**
+     * Per-control layout, encoded as
+     * "key:nx,ny,scale,opacity,visible;..." where nx/ny are normalized
+     * center coordinates, scale multiplies the control's base radius,
+     * opacity is 20..100 or -1 to inherit the global opacity, and visible
+     * is 1/0. Empty means the built-in ergonomic default layout. The older
+     * global size/opacity/smart preferences keep working as defaults, so
+     * existing users lose nothing when this layout is absent.
+     */
+    fun controlLayout(context: Context): String =
+        prefs(context).getString(KEY_CONTROL_LAYOUT, "").orEmpty()
+
+    fun saveControlLayout(context: Context, encoded: String) {
+        prefs(context).edit().putString(KEY_CONTROL_LAYOUT, encoded).apply()
+    }
+
+    fun clearControlLayout(context: Context) {
+        prefs(context).edit().remove(KEY_CONTROL_LAYOUT).apply()
+    }
+
+    /** Analog deadzone in percent (0..40). */
+    fun analogDeadzone(context: Context): Int =
+        prefs(context).getInt(KEY_ANALOG_DEADZONE, 10).coerceIn(0, 40)
+
+    fun saveAnalogDeadzone(context: Context, value: Int) {
+        prefs(context).edit().putInt(KEY_ANALOG_DEADZONE, value.coerceIn(0, 40)).apply()
+    }
+
+    /** Analog sensitivity in percent (50..200). */
+    fun analogSensitivity(context: Context): Int =
+        prefs(context).getInt(KEY_ANALOG_SENSITIVITY, 100).coerceIn(50, 200)
+
+    fun saveAnalogSensitivity(context: Context, value: Int) {
+        prefs(context).edit().putInt(KEY_ANALOG_SENSITIVITY, value.coerceIn(50, 200)).apply()
+    }
+
+    /** Touch vibration intensity in percent; 0 disables vibration. */
+    fun vibrationIntensity(context: Context): Int =
+        prefs(context).getInt(KEY_VIBRATION, 40).coerceIn(0, 100)
+
+    fun saveVibrationIntensity(context: Context, value: Int) {
+        prefs(context).edit().putInt(KEY_VIBRATION, value.coerceIn(0, 100)).apply()
+    }
+
+    fun controlPreset(context: Context): String =
+        prefs(context).getString(KEY_PRESET, "padrao").orEmpty().ifBlank { "padrao" }
+
+    fun saveControlPreset(context: Context, preset: String) {
+        prefs(context).edit().putString(KEY_PRESET, preset).apply()
+    }
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

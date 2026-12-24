@@ -38,7 +38,7 @@ object PSPStorage {
         val entries = runCatching { context.assets.list(assetRoot).orEmpty() }.getOrDefault(emptyArray())
         if (entries.isEmpty()) return
 
-        val marker = File(destination, ".omnicore-assets-v1.20.4")
+        val marker = File(destination, ".omnicore-assets-v2.0.2")
         if (marker.isFile) return
         if (destination.exists()) {
             check(destination.deleteRecursively()) {
@@ -49,7 +49,7 @@ object PSPStorage {
             "Não foi possível criar o diretório de assets PPSSPP."
         }
         entries.forEach { name -> copyAssetTree(context, "$assetRoot/$name", File(destination, name)) }
-        marker.writeText("PPSSPP assets v1.20.4\n")
+        marker.writeText("PPSSPP assets v2.0.2\n")
     }
 
     private fun copyAssetTree(context: Context, assetPath: String, destination: File) {
@@ -74,6 +74,29 @@ object PSPStorage {
             }
         }
     }
+
+    /**
+     * Savestate slot file for a game. The key derives from the stable
+     * library game id, so renaming the image file does not orphan states.
+     */
+    fun stateFile(paths: Paths, gameId: String, slot: Int): File {
+        val safeSlot = slot.coerceIn(1, MAX_STATE_SLOTS)
+        return File(paths.states, "${gameKey(gameId)}.slot$safeSlot.state")
+    }
+
+    fun gameKey(gameId: String): String {
+        val safe = safeGameKey(gameId)
+        if (safe.length <= 80) return safe
+        // Keep the name bounded while staying unique per game id.
+        var hash = 0x811c9dc5.toInt()
+        gameId.forEach { char ->
+            hash = hash xor char.code
+            hash *= 0x01000193
+        }
+        return safe.take(64) + "-" + Integer.toHexString(hash)
+    }
+
+    const val MAX_STATE_SLOTS = 5
 
     fun safeGameKey(value: String): String = buildString(value.length) {
         value.forEach { char ->

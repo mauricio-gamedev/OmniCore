@@ -6,7 +6,7 @@
 [![Stable DEV](https://img.shields.io/badge/stable%20DEV-0.9.4-57D8FF)](https://github.com/mauricio-gamedev/OmniCore/releases/tag/v0.9.4-dev)
 [![N64 Alpha](https://img.shields.io/badge/N64%20alpha-0.10.23%20Alpha%2024-9879FF)](https://github.com/mauricio-gamedev/OmniCore/releases/tag/v0.10.23-n64-alpha24)
 [![PS2 Alpha](https://img.shields.io/badge/PS2%20alpha-0.11.4%20Alpha%205-FF6A5F)](https://github.com/mauricio-gamedev/OmniCore/releases/tag/v0.11.4-ps2-alpha5)
-[![PSP Preview](https://img.shields.io/badge/PSP-Alpha%202-PPSSPP%202.0.2-F6C85F)](https://github.com/mauricio-gamedev/OmniCore/pull/1)
+[![PSP Preview](https://img.shields.io/badge/PSP-Alpha%203-PPSSPP%202.0.2-F6C85F)](https://github.com/mauricio-gamedev/OmniCore/pull/1)
 [![Native](https://img.shields.io/badge/native-16%20KB%20ready-3DDC84)](app/src/main/cpp/)
 [![Copyright](https://img.shields.io/badge/copyright-%C2%A9%202026%20%40mauricio--gamedev-6C63FF)](COPYRIGHT.md)
 
@@ -20,7 +20,7 @@ OmniCore is a **multi-system Android emulation hub**. Each console owns its runt
 | Stable DEV | **0.9.4** | PS1 gameplay, video, audio and controls device validated |
 | N64 maintenance | **0.10.23 Alpha 24** | Gameplay baseline protected; startup-only audio polish remains non-blocking |
 | PS2 device-test | **0.11.4 Alpha 5** | Corrective build published and CI validated; physical-device retest in progress |
-| PSP candidate | **0.12.0 Alpha 2 preview** | PPSSPP core updated 1.20.4 → 2.0.2 on top of the device-validated Alpha 1 (off-screen framebuffer, smart profile, graphics/touch menus, content-based PSP import); Alpha 2 CI and physical-device validation pending |
+| PSP candidate | **0.12.0 Alpha 3 preview** | PPSSPP 2.0.2 core (Alpha 2, device-tested) plus Phase 2: PSP savestate slots, fully customizable clean touch controls with layout editor/presets, and a unified PSP config menu; Alpha 3 CI and physical-device validation pending |
 
 ### Latest milestone — PS2 Alpha 5 corrective build
 
@@ -55,6 +55,10 @@ This corrective build **does not lower the selected PS2 internal resolution, ena
 Optimization is part of the PS2 architecture, not a late-stage add-on. SmartPerf uses measured information only when the backend exposes it, and unknown timing fields remain unknown instead of being guessed.
 
 Alpha 5 keeps the **1.0× minimum quality floor**, keeps cycle skipping disabled, and no longer changes the per-game renderer automatically on a later boot. Renderer changes remain explicit/user-controlled until a safer compatibility-aware policy is proven on hardware.
+
+### PSP Alpha 3 candidate — savestates and customizable touch controls
+
+Alpha 3 (Phase 2) adds real PSP savestates (5 slots per game, atomic writes, executed on the emulation thread between frames via the core's libretro serialize API), a clean fully customizable touch layout (drag any control, per-control size/opacity/visibility, analog deadzone/sensitivity, vibration intensity, presets, persisted layout), and a unified in-game PSP menu (savestates, graphics, controls). It also fixes the bundled-assets marker so PPSSPP 2.0.2 assets actually replace the 1.20.4 ones on upgrade. No Vulkan is implemented or claimed; the host still uses OpenGL ES, and no firmware/ROM/BIOS is bundled.
 
 ### PSP Alpha 2 candidate — PPSSPP 2.0.2 core update
 

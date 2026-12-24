@@ -1,4 +1,4 @@
-# OmniCore PSP Alpha 2 — PPSSPP 2.0.2 device-test candidate
+# OmniCore PSP Alpha 3 — savestates, customizable touch controls, unified menu
 
 ## Status
 
@@ -7,6 +7,13 @@ Alpha 1 (PPSSPP v1.20.4) corrected PSP image presentation with an OmniCore-owned
 Adaptations required by 2.0.2: the upstream libretro options `ppsspp_lazy_texture_caching` and `ppsspp_gpu_hardware_transform` were removed, so the host no longer sets them; the upstream `b.sh` dropped the `--no-sdl2` flag, so the workflow no longer passes it. All other host core options (`backend=opengl`, `cpu_core=JIT`, internal resolution, frame skipping disabled, crop-to-16:9 disabled, buffer-effect/GPU-readback skips disabled) exist unchanged in 2.0.2.
 
 **Not included:** the standalone PPSSPP 2.0 firmware/XMB features. OmniCore bundles no PSP firmware, ROMs or BIOS, and the host still requests the OpenGL ES libretro context — **Vulkan is not implemented or claimed**. Save states created with the 1.20.4 core may not load on 2.0.2; test with a backup and do not overwrite the only copy.
+
+## Phase 2 (Alpha 3): savestates and touch controls
+
+- **Savestates**: the PSP host now loads `retro_serialize_size`/`retro_serialize`/`retro_unserialize` from the PPSSPP libretro core and executes save/load requests on the emulation thread between frames (also while paused), never concurrently with `retro_run`. Five slots per game (keyed by the stable library game id) live under the PSP `states` directory; the in-game menu lists each slot with date/time and size, confirms before overwriting, and reports core refusals (incompatible/corrupt state) instead of failing silently. Writes are atomic: a sibling `.tmp` file is flushed/fsynced and renamed over the slot, so a crash mid-write cannot corrupt the previous state.
+- **In-game (Memory Stick) saves**: the core receives the app-private PSP `saves` directory via `RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`; the directory is created during storage preparation and persists across sessions in internal storage. Alpha 3 also fixes the bundled-assets marker (it still said v1.20.4), so PPSSPP 2.0.2 assets now actually replace the old ones on upgrade instead of being skipped.
+- **Touch controls**: clean translucent rendering with smart opacity; ergonomic default layout; touch targets larger than the drawn circles with nearest-control hit testing; per-pointer multitouch with slide-between-buttons; an edit mode (menu ⋮ → Editar layout) to drag every control (including the analog stick), resize and set opacity per control, hide/show individual controls, apply presets (padrão/compacto/grande) or restore the default, with cancel restoring the pre-edit layout. Analog deadzone/sensitivity and vibration intensity are adjustable; the whole layout persists in PSP-only preferences and is reapplied on launch. The previous global size/opacity/smart preferences remain as defaults, so existing users keep their settings.
+- **Unified menu**: pause, save/load state, graphics (internal resolution auto/1×/2× — only options the core really exposes through this host), touch configuration, layout editing, controls/status visibility, smart profile and exit. No Vulkan entry exists because there is no Vulkan backend.
 
 ## What changed in the corrective pass
 
