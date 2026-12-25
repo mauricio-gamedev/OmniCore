@@ -88,6 +88,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var cheatGameTitle: String = ""
     private var preparedRom: File? = null
     @Volatile private var preparationFinished = false
+    @Volatile private var attachFailed = false
 
     private val statusPoll = object : Runnable {
         override fun run() {
@@ -96,6 +97,10 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 val message = PSPNativeBridge.lastMessage()
                 if (message.isNotBlank() && message != lastNativeMessage) {
                     lastNativeMessage = message
+                    // Attach failure must be visible and retryable, not
+                    // a silent black screen (Alpha 8).
+                    attachFailed = "superfície gráfica" in message &&
+                        "tentar de novo" in message
                     statusView.text = message
                     statusView.setBackgroundColor(
                         if (isErrorMessage(message)) Color.argb(225, 104, 20, 30)
@@ -202,6 +207,18 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 startFailed && !destroyed -> {
                     startFailed = false
                     attemptStart()
+                }
+                attachFailed && started && !destroyed -> {
+                    attachFailed = false
+                    if (surfaceReady && ::surfaceView.isInitialized) {
+                        PSPNativeBridge.attachSurface(
+                            surfaceView.holder.surface, sessionGeneration
+                        )
+                        setPausedNative(
+                            manualPaused ||
+                                (::controls.isInitialized && controls.isEditMode())
+                        )
+                    }
                 }
             }
         }
@@ -1282,6 +1299,16 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 // replaced ours, and a newer start waits for this stop
                 // on the lifecycle lock instead of racing it.
                 PSPNativeBridge.stop(sessionGeneration)
+                if (isFinishing) {
+                    // Alpha 8: a real exit ends the :psp process after
+                    // the ordered stop, so the next game always starts
+                    // in a clean process. Reinitialising PPSSPP in a
+                    // process that already ran it left exit/re-enter
+                    // on a black screen until the app was killed;
+                    // this is that same clean slate, automatic.
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                    kotlin.system.exitProcess(0)
+                }
             }
         }
         worker.shutdown()

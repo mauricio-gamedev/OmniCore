@@ -1,4 +1,4 @@
-# OmniCore PSP Alpha 7 — session lifecycle fixes (cheat import without restart)
+# OmniCore PSP Alpha 8 — black-screen fixes (detach/attach + clean process on exit)
 
 ## Status
 
@@ -147,3 +147,17 @@ sometimes never loaded until the app was killed. Root causes and fixes:
   enabled cheats it only walks an empty/disabled list per frame.
 - Start/preparation failures and a core that ends on its own now show a
   visible error with tap-to-retry instead of a silent black screen.
+
+## Alpha 8: black-screen fixes (device feedback on Alpha 7)
+
+Alpha 7 stopped the cheat.db import restart but returning from the
+picker (and exit/re-enter) left a black screen. Root cause of the
+import case, confirmed in code: detach destroyed the current 1x1 EGL
+pbuffer and nulled `eglConfig_`, so every reattach failed with
+EGL_BAD_CONFIG. Alpha 8 keeps the pbuffer and config alive while
+detached (pbuffer dies after a successful attach or in teardown),
+resets all EGL handles in `destroyEgl()` with `eglReleaseThread()`,
+logs lifecycle events, and surfaces attach errors with tap-to-retry.
+For exit/re-enter, a real exit now ends the `:psp` process after the
+ordered stop, so the next game always starts in a clean process
+instead of reinitialising PPSSPP over stale in-process state.

@@ -98,6 +98,12 @@ GLuint compilePresenterShader(GLenum type, const char* source, std::string& erro
 
 }  // namespace
 
+void logLifecycle(const char* event, std::uint64_t generation, bool ok) {
+    __android_log_print(ANDROID_LOG_INFO, "OmniCore-PSP",
+                        "lifecycle %s gen=%llu ok=%d", event,
+                        static_cast<unsigned long long>(generation), ok ? 1 : 0);
+}
+
 LibretroHost* LibretroHost::active_ = nullptr;
 
 LibretroHost& LibretroHost::instance() {
@@ -286,21 +292,41 @@ void LibretroHost::processSurfaceRequests() {
             eglDestroySurface(display_, eglSurface_);
             eglSurface_ = EGL_NO_SURFACE;
         }
-        if (pbufferSurface_ != EGL_NO_SURFACE) {
-            eglDestroySurface(display_, pbufferSurface_);
-            pbufferSurface_ = EGL_NO_SURFACE;
-        }
-        eglConfig_ = nullptr;
+        // Alpha 8: keep the pbuffer (it is the current surface) and
+        // eglConfig_ alive while detached. Destroying the current
+        // pbuffer and nulling the config made every reattach fail
+        // with EGL_BAD_CONFIG: black screen with the game alive
+        // underneath. The pbuffer dies after a successful attach or
+        // in destroyEgl(); the config belongs to the session.
         surfaceAttached_.store(false, std::memory_order_release);
         if (window_) {
             ANativeWindow_release(window_);
             window_ = nullptr;
         }
         surfaceAttached_.store(false, std::memory_order_release);
+        logLifecycle("detach", sessionGeneration_.load(std::memory_order_acquire), true);
         return;
     }
 
     // Attach (possibly replacing a previous window surface).
+    if (eglConfig_ == nullptr) {
+        // Defensive: a config must exist for the whole session; if a
+        // previous teardown path lost it, choose one again instead of
+        // failing every attach forever.
+        const EGLint configAttributes[] = {
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+            EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 0,
+            EGL_NONE
+        };
+        EGLConfig config = nullptr;
+        EGLint count = 0;
+        if (eglChooseConfig(display_, configAttributes, &config, 1, &count) == EGL_TRUE &&
+            count >= 1) {
+            eglConfig_ = config;
+        }
+    }
     EGLint nativeFormat = 0;
     eglGetConfigAttrib(display_, eglConfig_, EGL_NATIVE_VISUAL_ID, &nativeFormat);
     if (nativeFormat != 0) {
@@ -310,16 +336,23 @@ void LibretroHost::processSurfaceRequests() {
         eglCreateWindowSurface(display_, eglConfig_, attachWindow, nullptr);
     if (newSurface == EGL_NO_SURFACE) {
         ANativeWindow_release(attachWindow);
-        setMessage("PSP: não foi possível recriar a superfície gráfica.");
+        setMessage("PSP: não foi possível recriar a superfície gráfica. Toque aqui para tentar de novo.");
+        logLifecycle("attach", sessionGeneration_.load(std::memory_order_acquire), false);
         return;
     }
     if (eglMakeCurrent(display_, newSurface, newSurface, eglContext_) != EGL_TRUE) {
         eglDestroySurface(display_, newSurface);
         ANativeWindow_release(attachWindow);
-        setMessage("PSP: não foi possível retomar a superfície gráfica.");
+        setMessage("PSP: não foi possível retomar a superfície gráfica. Toque aqui para tentar de novo.");
+        logLifecycle("attach", sessionGeneration_.load(std::memory_order_acquire), false);
         return;
     }
     eglSwapInterval(display_, 0);
+    if (pbufferSurface_ != EGL_NO_SURFACE) {
+        // The window surface is current now; the detach pbuffer can go.
+        eglDestroySurface(display_, pbufferSurface_);
+        pbufferSurface_ = EGL_NO_SURFACE;
+    }
     if (eglSurface_ != EGL_NO_SURFACE) eglDestroySurface(display_, eglSurface_);
     if (window_) ANativeWindow_release(window_);
     eglSurface_ = newSurface;
@@ -330,6 +363,8 @@ void LibretroHost::processSurfaceRequests() {
     // returning from the file picker never flashes black.
     presentFrame();
     eglSwapBuffers(display_, eglSurface_);
+    logLifecycle("attach", sessionGeneration_.load(std::memory_order_acquire), true);
+    setMessage("PSP: superfície retomada.");
 }
 
 void LibretroHost::resetPerfWindow() {
@@ -1075,13 +1110,22 @@ void LibretroHost::destroyEgl() {
             eglDestroySurface(display_, eglSurface_);
             eglSurface_ = EGL_NO_SURFACE;
         }
+        if (pbufferSurface_ != EGL_NO_SURFACE) {
+            eglDestroySurface(display_, pbufferSurface_);
+            pbufferSurface_ = EGL_NO_SURFACE;
+        }
         if (eglContext_ != EGL_NO_CONTEXT) {
             eglDestroyContext(display_, eglContext_);
             eglContext_ = EGL_NO_CONTEXT;
         }
         eglTerminate(display_);
         display_ = EGL_NO_DISPLAY;
+        // Release this thread's EGL resources so a later session in
+        // the same process starts from a clean EGL state.
+        eglReleaseThread();
     }
+    eglConfig_ = nullptr;
+    surfaceAttached_.store(false, std::memory_order_release);
     if (window_) {
         ANativeWindow_release(window_);
         window_ = nullptr;
@@ -1472,9 +1516,11 @@ void LibretroHost::run() {
     bool gameLoaded = false;
     try {
         if (!initEgl()) {
+            logLifecycle("initEgl", sessionGeneration_.load(std::memory_order_acquire), false);
             markStartup(false, lastMessage());
             goto cleanup;
         }
+        logLifecycle("initEgl", sessionGeneration_.load(std::memory_order_acquire), true);
         if (!initPresenter()) {
             markStartup(false, lastMessage());
             goto cleanup;
@@ -1510,9 +1556,11 @@ void LibretroHost::run() {
             gameInfo.size = 0;
             gameInfo.meta = nullptr;
             if (!api_.loadGame(&gameInfo)) {
+                logLifecycle("loadGame", sessionGeneration_.load(std::memory_order_acquire), false);
                 markStartup(false, "PPSSPP recusou a imagem. Confira se ISO/CSO/PBP está íntegro.");
                 goto cleanup;
             }
+            logLifecycle("loadGame", sessionGeneration_.load(std::memory_order_acquire), true);
             gameLoaded = true;
             gameLoaded_.store(true, std::memory_order_release);
         }
@@ -1638,6 +1686,7 @@ void LibretroHost::run() {
     }
 
 cleanup:
+    logLifecycle("stop", sessionGeneration_.load(std::memory_order_acquire), true);
     gameLoaded_.store(false, std::memory_order_release);
     running_.store(false, std::memory_order_release);
     stateCondition_.notify_all();
