@@ -53,7 +53,7 @@ jobs:
           ! grep -A3 'override fun onDraw' app/src/main/java/com/omnicore/emulator/emulation/GamepadOverlayView.kt | grep -q 'resolveForGame'
           ! grep -q 'libretro_host_v6.cpp' app/src/main/cpp/CMakeLists.txt
 
-      - name: Verify Android toolchain
+      - name: Prepare Android toolchain
         shell: bash
         run: |
           set -euo pipefail
@@ -63,11 +63,50 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
           java -version
           gradle --version
-          test -d "$ANDROID_SDK_ROOT/platforms/android-36"
-          test -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/zipalign"
-          test -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
-          test -x "$ANDROID_NDK_HOME/ndk-build"
-          test -x "$ANDROID_SDK_ROOT/cmake/3.31.5/bin/cmake"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls "$ANDROID_SDK_ROOT" || true
+          # Same approach as psp-alpha1-full.yml: install whatever the runner
+          # image is missing instead of failing on a bare path test.
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          install_sdk_package() {
+            local package="$1"
+            local target_dir="$2"
+            if [[ -d "$target_dir" ]]; then
+              echo "SDK package present: $package ($target_dir)"
+              return 0
+            fi
+            echo "Installing SDK package: $package"
+            set +o pipefail
+            local status=0
+            if yes | "$SDKMANAGER" "$package"; then
+              status=0
+            else
+              status=$?
+            fi
+            set -o pipefail
+            if (( status != 0 )); then
+              echo "sdkmanager failed for $package (status $status)" >&2
+              return "$status"
+            fi
+            if [[ ! -d "$target_dir" ]]; then
+              echo "sdkmanager reported success but $target_dir is missing" >&2
+              return 1
+            fi
+          }
+          install_sdk_package 'platforms;android-36' "$ANDROID_SDK_ROOT/platforms/android-36"
+          install_sdk_package 'build-tools;36.0.0' "$ANDROID_SDK_ROOT/build-tools/36.0.0"
+          install_sdk_package 'ndk;28.2.13676358' "$ANDROID_NDK_HOME"
+          install_sdk_package 'cmake;3.31.5' "$ANDROID_SDK_ROOT/cmake/3.31.5"
+          for path in \
+            "$ANDROID_SDK_ROOT/platforms/android-36" \
+            "$ANDROID_SDK_ROOT/build-tools/36.0.0/zipalign" \
+            "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" \
+            "$ANDROID_NDK_HOME/ndk-build" \
+            "$ANDROID_SDK_ROOT/cmake/3.31.5/bin/cmake"; do
+            echo "Checking toolchain path: $path"
+            test -e "$path" || { echo "ERROR: missing toolchain path: $path" >&2; exit 1; }
+          done
+          echo "ANDROID_TOOLCHAIN_OK"
 
       - name: Prepare DEV signing from secrets
         shell: bash
