@@ -18,22 +18,12 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.PopupMenu
-import android.widget.SeekBar
-import android.widget.LinearLayout
 import android.app.AlertDialog
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.ArrayAdapter
-import android.widget.CheckBox
-import android.widget.RadioButton
-import android.widget.RadioGroup
-import android.widget.Spinner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import android.net.Uri
-import android.widget.EditText
-import android.widget.ScrollView
 import com.omnicore.emulator.core.psp.PSPCheats
 import com.omnicore.emulator.core.psp.PSPContentDetector
 import com.omnicore.emulator.core.psp.PSPNativeBridge
@@ -85,7 +75,6 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     private var lastNativeMessage = ""
     private var storagePaths: PSPStorage.Paths? = null
     @Volatile private var discId: String? = null
-    @Volatile private var cheatGameTitle: String = ""
     private var preparedRom: File? = null
     @Volatile private var preparationFinished = false
     @Volatile private var attachFailed = false
@@ -413,19 +402,15 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 menu.add(0, MENU_PAUSE, 0, if (manualPaused) "Continuar jogo" else "Pausar jogo")
                 menu.add(0, MENU_SAVE_STATE, 1, "Salvar estado")
                 menu.add(0, MENU_LOAD_STATE, 2, "Carregar estado")
-                menu.add(0, MENU_GRAPHICS, 3, "Configurações do PSP (gráficos e desempenho)")
-                menu.add(0, MENU_CONTROLS_SETTINGS, 4, "Configurar controles touch")
-                menu.add(0, MENU_EDIT_START, 5, "Editar layout dos controles")
-                menu.add(0, MENU_CONTROLS, 6, if (controlsVisible) "Ocultar controles touch" else "Mostrar controles touch")
-                menu.add(0, MENU_STATUS, 7, if (statusVisible) "Ocultar status" else "Mostrar status")
-                menu.add(0, MENU_PROFILE, 8, "Perfil inteligente")
+                menu.add(0, MENU_EDIT_START, 3, "Editar layout dos controles")
+                menu.add(0, MENU_CONTROLS, 4, if (controlsVisible) "Ocultar controles touch" else "Mostrar controles touch")
+                menu.add(0, MENU_STATUS, 5, if (statusVisible) "Ocultar status" else "Mostrar status")
                 menu.add(
-                    0, MENU_PERF, 9,
+                    0, MENU_PERF, 6,
                     if (perfVisible) "Ocultar medidor de desempenho"
                     else "Mostrar medidor de desempenho"
                 )
-                menu.add(0, MENU_CHEATS, 10, "Cheats (CWCheat)")
-                menu.add(0, MENU_EXIT, 11, "Sair do jogo")
+                menu.add(0, MENU_EXIT, 7, "Sair do jogo")
             }
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
@@ -443,8 +428,6 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     }
                     MENU_SAVE_STATE -> { showStateSlots(save = true); true }
                     MENU_LOAD_STATE -> { showStateSlots(save = false); true }
-                    MENU_GRAPHICS -> { showGraphicsSettings(); true }
-                    MENU_CONTROLS_SETTINGS -> { showControlsSettings(); true }
                     MENU_EDIT_START -> {
                         controlsVisible = true
                         controls.visibility = View.VISIBLE
@@ -498,15 +481,6 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         if (perfVisible) perfView.text = "medindo…"
                         true
                     }
-                    MENU_PROFILE -> {
-                        Toast.makeText(
-                            this@PSPEmulationActivity,
-                            smartProfile.summary,
-                            Toast.LENGTH_LONG
-                        ).show()
-                        true
-                    }
-                    MENU_CHEATS -> { showCheatsDialog(); true }
                     MENU_EXIT -> { finish(); true }
                     else -> false
                 }
@@ -619,543 +593,6 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         getSharedPreferences("psp_cheats", Context.MODE_PRIVATE)
             .getString("disc_id_$gameId", null)
             ?.let { PSPCheats.normalizeDiscId(it) }
-
-    private fun pauseForDialog() {
-        controls.releaseAll()
-        PSPNativeBridge.releasePhysicalInput()
-        if (started) setPausedNative(true)
-    }
-
-    private fun restoreAfterDialog() {
-        if (started && !destroyed) {
-            setPausedNative(manualPaused || !activityResumed || controls.isEditMode())
-        }
-    }
-
-    private fun showCheatsDialog() {
-        val paths = storagePaths
-        if (paths == null) {
-            Toast.makeText(this, "O jogo ainda está preparando.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val id = discId
-        if (id == null) {
-            // Without a proven disc id we cannot match a cheat.db section
-            // safely; let the user type the id consciously instead of
-            // guessing a region.
-            pauseForDialog()
-            val input = EditText(this).apply {
-                hint = "Ex.: ULUS-12345"
-                setSingleLine(true)
-            }
-            AlertDialog.Builder(this)
-                .setTitle("ID do jogo não detectado")
-                .setMessage(
-                    "Não consegui ler o ID deste jogo no conteúdo. " +
-                        "Informe o ID exato (com a região certa) para usar cheats."
-                )
-                .setView(input)
-                .setPositiveButton("Salvar ID") { _, _ ->
-                    val normalized = PSPCheats.normalizeDiscId(input.text.toString())
-                    if (normalized == null) {
-                        Toast.makeText(this, "ID inválido. Use o formato ULUS-12345.", Toast.LENGTH_LONG).show()
-                        restoreAfterDialog()
-                    } else {
-                        discId = normalized
-                        getSharedPreferences("psp_cheats", Context.MODE_PRIVATE).edit()
-                            .putString("disc_id_${currentGame.id}", normalized).apply()
-                        showCheatsDialog()
-                    }
-                }
-                .setNegativeButton("Cancelar") { _, _ -> restoreAfterDialog() }
-                .setOnCancelListener { restoreAfterDialog() }
-                .show()
-            return
-        }
-
-        pauseForDialog()
-        var cheatDialog: AlertDialog? = null
-        val cheats = PSPCheats.load(paths.cheats, id).toMutableList()
-        val density = resources.displayMetrics.density
-        val padding = (16 * density).toInt()
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(padding, padding, padding, padding)
-        }
-        layout.addView(TextView(this).apply {
-            text = buildString {
-                append("Jogo: ").append(id)
-                if (cheatGameTitle.isNotBlank()) append(" • ").append(cheatGameTitle)
-                append("\n")
-                append(
-                    if (cheats.isEmpty()) {
-                        "Nenhum cheat ainda. Importe seu cheat.db ou adicione um manual."
-                    } else {
-                        "${cheats.count { it.enabled }} de ${cheats.size} cheats ligados. " +
-                            "Tocar liga/desliga na hora; segurar remove."
-                    }
-                )
-            }
-            textSize = 13f
-        })
-        cheats.forEachIndexed { index, cheat ->
-            val box = CheckBox(this).apply {
-                text = cheat.name
-                isChecked = cheat.enabled
-                setOnCheckedChangeListener { _, checked ->
-                    cheats[index] = cheats[index].copy(enabled = checked)
-                    persistAndApplyCheats(paths, id, cheats)
-                }
-                setOnLongClickListener {
-                    AlertDialog.Builder(this@PSPEmulationActivity)
-                        .setTitle("Remover cheat?")
-                        .setMessage(cheat.name)
-                        .setPositiveButton("Remover") { _, _ ->
-                            cheats.removeAt(index)
-                            persistAndApplyCheats(paths, id, cheats)
-                            // Close the list: row indices shifted, and a
-                            // stale row must never toggle the wrong cheat.
-                            cheatDialog?.dismiss()
-                            restoreAfterDialog()
-                            Toast.makeText(
-                                this@PSPEmulationActivity,
-                                "Cheat removido.",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                        .setNegativeButton("Cancelar", null)
-                        .show()
-                    true
-                }
-            }
-            layout.addView(box)
-        }
-        val scroll = ScrollView(this).apply { addView(layout) }
-        cheatDialog = AlertDialog.Builder(this)
-            .setTitle("Cheats (CWCheat)")
-            .setView(scroll)
-            .setPositiveButton("Importar cheat.db") { _, _ -> pickCheatDatabase() }
-            .setNeutralButton("Adicionar manual") { _, _ -> showManualCheatDialog(paths, id, cheats) }
-            .setNegativeButton("Fechar") { _, _ -> restoreAfterDialog() }
-            .setOnCancelListener { restoreAfterDialog() }
-            .show()
-    }
-
-    private fun persistAndApplyCheats(
-        paths: PSPStorage.Paths,
-        id: String,
-        cheats: List<PSPCheats.Cheat>
-    ) {
-        val snapshot = cheats.toList()
-        worker.execute {
-            PSPCheats.save(paths.cheats, id, cheatGameTitle, snapshot)
-            if (started) {
-                val ok = PSPNativeBridge.applyCheats(
-                    snapshot.map { it.enabled to it.codeString() },
-                    sessionGeneration
-                )
-                if (!ok) {
-                    val message = PSPNativeBridge.lastMessage()
-                    runOnUiThread {
-                        if (!destroyed) {
-                            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private fun pickCheatDatabase() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-        }
-        runCatching { startActivityForResult(intent, REQUEST_CHEAT_DB) }
-            .onFailure {
-                Toast.makeText(this, "Nenhum seletor de arquivos disponível.", Toast.LENGTH_LONG).show()
-                restoreAfterDialog()
-            }
-    }
-
-    @Deprecated("Activity result kept simple for the isolated PSP process")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_CHEAT_DB) return
-        val uri: Uri? = data?.data
-        val paths = storagePaths
-        val id = discId
-        if (resultCode != RESULT_OK || uri == null || paths == null || id == null) {
-            restoreAfterDialog()
-            return
-        }
-        Toast.makeText(this, "Importando cheat.db…", Toast.LENGTH_SHORT).show()
-        worker.execute {
-            val outcome = runCatching {
-                val bytes = contentResolver.openInputStream(uri)?.use { input ->
-                    val buffer = ByteArray(PSPCheats.MAX_DATABASE_BYTES + 1)
-                    var total = 0
-                    while (total < buffer.size) {
-                        val read = input.read(buffer, total, buffer.size - total)
-                        if (read < 0) break
-                        total += read
-                    }
-                    require(total <= PSPCheats.MAX_DATABASE_BYTES) {
-                        "cheat.db maior que ${PSPCheats.MAX_DATABASE_BYTES / (1024 * 1024)} MB."
-                    }
-                    buffer.copyOf(total)
-                } ?: error("Não foi possível abrir o arquivo escolhido.")
-                val result = PSPCheats.parseDatabase(PSPCheats.decodeDatabase(bytes), id)
-                if (result.cheats.isEmpty()) {
-                    "Nenhum cheat para $id nesse arquivo " +
-                        "(${result.sectionsSeen} jogos no banco). Confira a região do jogo."
-                } else {
-                    if (result.gameTitle.isNotBlank()) cheatGameTitle = result.gameTitle
-                    val existing = PSPCheats.load(paths.cheats, id)
-                    val merged = PSPCheats.merge(existing, result.cheats)
-                    PSPCheats.save(paths.cheats, id, cheatGameTitle, merged)
-                    if (started) {
-                        PSPNativeBridge.applyCheats(
-                            merged.map { it.enabled to it.codeString() },
-                            sessionGeneration
-                        )
-                    }
-                    buildString {
-                        append("${result.cheats.size} cheats importados para $id")
-                        if (result.malformedLines > 0) {
-                            append(" (${result.malformedLines} linhas inválidas ignoradas)")
-                        }
-                        if (result.truncated) append(" — lista truncada no limite de segurança")
-                        append(". Abra Cheats no menu para ligar.")
-                    }
-                }
-            }
-            runOnUiThread {
-                restoreAfterDialog()
-                if (destroyed) return@runOnUiThread
-                Toast.makeText(
-                    this,
-                    outcome.getOrElse { it.message ?: "Falha ao importar o cheat.db." },
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-    }
-
-    private fun showManualCheatDialog(
-        paths: PSPStorage.Paths,
-        id: String,
-        cheats: MutableList<PSPCheats.Cheat>
-    ) {
-        val density = resources.displayMetrics.density
-        val padding = (16 * density).toInt()
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(padding, padding, padding, padding)
-        }
-        val nameInput = EditText(this).apply {
-            hint = "Nome do cheat"
-            setSingleLine(true)
-        }
-        val codeInput = EditText(this).apply {
-            hint = "_L 0x20001000 0x00000001"
-            minLines = 3
-        }
-        layout.addView(nameInput)
-        layout.addView(codeInput)
-        AlertDialog.Builder(this)
-            .setTitle("Cheat manual (CWCheat)")
-            .setView(layout)
-            .setPositiveButton("Adicionar") { _, _ ->
-                val cheat = PSPCheats.manualCheat(
-                    nameInput.text.toString(),
-                    codeInput.text.toString()
-                )
-                if (cheat == null) {
-                    Toast.makeText(
-                        this,
-                        "Código inválido. Use linhas _L 0xADDR 0xVALOR.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                } else {
-                    cheats += cheat
-                    persistAndApplyCheats(paths, id, cheats)
-                    Toast.makeText(this, "Cheat adicionado e ligado.", Toast.LENGTH_SHORT).show()
-                }
-                restoreAfterDialog()
-            }
-            .setNegativeButton("Cancelar") { _, _ -> restoreAfterDialog() }
-            .setOnCancelListener { restoreAfterDialog() }
-            .show()
-    }
-
-    /**
-     * PSP configuration in the same shape as the other cores: named
-     * presets (Desempenho/Equilibrado/Qualidade) plus a manual
-     * Personalizado mode. Every option maps to a real PPSSPP 2.0.2
-     * libretro core option. Texture/anisotropic/effects options apply
-     * live; resolution, ISO cache, fast memory, I/O timing and buffered
-     * graphics commands apply on the next game start.
-     */
-    private fun showGraphicsSettings() {
-        val density = resources.displayMetrics.density
-        val padding = (16 * density).toInt()
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(padding, padding, padding, padding)
-        }
-        val current = PSPSettings.resolveConfig(this)
-
-        val presetGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
-        val presetButtons = PSPSettings.GfxPreset.entries.map { preset ->
-            RadioButton(this).apply {
-                text = "${preset.label} — ${preset.subtitle}"
-                textSize = 14f
-                isChecked = preset == current.preset
-            }.also { presetGroup.addView(it) }
-        }
-        layout.addView(TextView(this).apply {
-            text = "Preset"
-            textSize = 16f
-        })
-        layout.addView(presetGroup)
-        layout.addView(TextView(this).apply {
-            text = "Ajustes abaixo valem para o Personalizado; mexer em qualquer um muda o preset para Personalizado."
-            textSize = 12f
-        })
-
-        fun markCustom() {
-            presetButtons.forEach {
-                it.isChecked = it == presetButtons[PSPSettings.GfxPreset.CUSTOM.ordinal]
-            }
-        }
-
-        fun spinner(label: String, labels: List<String>, selected: Int): Spinner {
-            layout.addView(TextView(this).apply {
-                text = label
-                textSize = 14f
-            })
-            val spinner = Spinner(this).apply {
-                adapter = ArrayAdapter(
-                    this@PSPEmulationActivity,
-                    android.R.layout.simple_spinner_dropdown_item,
-                    labels
-                )
-                setSelection(selected.coerceIn(0, labels.lastIndex))
-                onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                    private var first = true
-                    override fun onItemSelected(
-                        parent: android.widget.AdapterView<*>?, view: View?,
-                        position: Int, id: Long
-                    ) {
-                        if (first) first = false else markCustom()
-                    }
-                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-                }
-            }
-            layout.addView(spinner)
-            return spinner
-        }
-
-        fun check(label: String, checked: Boolean, marksCustom: Boolean = true): CheckBox {
-            val box = CheckBox(this).apply {
-                text = label
-                textSize = 14f
-                isChecked = checked
-                setOnCheckedChangeListener { _, _ -> if (marksCustom) markCustom() }
-            }
-            layout.addView(box)
-            return box
-        }
-
-        val resolution = spinner(
-            "Resolução interna (vale ao reiniciar o jogo)",
-            listOf("Automática (perfil inteligente)", "1× (480×272)", "2× (960×544)"),
-            current.resolutionMode
-        )
-        val textureFiltering = spinner(
-            "Filtragem de textura",
-            PSPSettings.TextureFiltering.entries.map { it.label },
-            current.textureFiltering.ordinal
-        )
-        val anisotropicValues = listOf(0, 2, 4, 8, 16)
-        val anisotropic = spinner(
-            "Filtro anisotrópico (texturas em ângulo)",
-            listOf("Desligado", "2×", "4×", "8×", "16×"),
-            anisotropicValues.indexOf(current.anisotropic).coerceAtLeast(0)
-        )
-        val lowerEffects = spinner(
-            "Efeitos em resolução menor (mais leve, pode mudar o visual)",
-            PSPSettings.LowerEffects.entries.map { it.label },
-            current.lowerEffects.ordinal
-        )
-        val ioTiming = spinner(
-            "Temporização de leitura (vale ao reiniciar o jogo)",
-            PSPSettings.IoTiming.entries.map { it.label },
-            current.ioTiming.ordinal
-        )
-        val inflight = spinner(
-            "Buffer de comandos gráficos (vale ao reiniciar o jogo)",
-            listOf("Sem buffer (menos atraso)", "Até 1 quadro", "Até 2 quadros"),
-            current.inflightFrames
-        )
-        val smart2d = check("Filtragem 2D inteligente", current.smart2dFiltering)
-        val skipBuffer = check(
-            "Pular efeitos de buffer (mais rápido; alguns jogos podem não desenhar)",
-            current.skipBufferEffects
-        )
-        val skipReadbacks = check(
-            "Pular leituras da GPU (mais rápido; alguns jogos precisam delas)",
-            current.skipGpuReadbacks
-        )
-        val fastMemory = check(
-            "Memória rápida (vale ao reiniciar; desligue se o jogo travar)",
-            current.fastMemory
-        )
-        val cacheIso = check(
-            "Cache do ISO inteiro na RAM (vale ao reiniciar; usa muita memória)",
-            current.cacheIsoInRam
-        )
-        val frameDuplication = check(
-            "Duplicar quadros até 60 Hz (suaviza jogos de 30 FPS)",
-            current.frameDuplication
-        )
-        val lowLatency = check(
-            "Temporização de baixa latência (menos atraso, um pouco mais de CPU)",
-            current.lowLatencyTiming
-        )
-        val meter = check("Medidor de desempenho na tela", perfVisible, marksCustom = false)
-
-        val scroll = android.widget.ScrollView(this).apply { addView(layout) }
-        AlertDialog.Builder(this)
-            .setTitle("Configurações do PSP")
-            .setView(scroll)
-            .setPositiveButton("Salvar") { _, _ ->
-                val chosenPreset = PSPSettings.GfxPreset.entries[
-                    presetButtons.indexOfFirst { it.isChecked }
-                        .coerceAtLeast(PSPSettings.GfxPreset.BALANCED.ordinal)
-                ]
-                val saved = if (chosenPreset == PSPSettings.GfxPreset.CUSTOM) {
-                    PSPSettings.Config(
-                        preset = PSPSettings.GfxPreset.CUSTOM,
-                        resolutionMode = resolution.selectedItemPosition,
-                        textureFiltering =
-                            PSPSettings.TextureFiltering.entries[textureFiltering.selectedItemPosition],
-                        anisotropic = anisotropicValues[anisotropic.selectedItemPosition],
-                        smart2dFiltering = smart2d.isChecked,
-                        lowerEffects =
-                            PSPSettings.LowerEffects.entries[lowerEffects.selectedItemPosition],
-                        skipBufferEffects = skipBuffer.isChecked,
-                        skipGpuReadbacks = skipReadbacks.isChecked,
-                        fastMemory = fastMemory.isChecked,
-                        ioTiming = PSPSettings.IoTiming.entries[ioTiming.selectedItemPosition],
-                        cacheIsoInRam = cacheIso.isChecked,
-                        inflightFrames = inflight.selectedItemPosition,
-                        frameDuplication = frameDuplication.isChecked,
-                        lowLatencyTiming = lowLatency.isChecked
-                    ).also { PSPSettings.saveCustomConfig(this, it) }
-                } else {
-                    PSPSettings.saveGfxPreset(this, chosenPreset)
-                    PSPSettings.resolveConfig(this)
-                }
-                val restartNeeded = saved.resolutionMode != gfxConfig.resolutionMode ||
-                    saved.cacheIsoInRam != gfxConfig.cacheIsoInRam ||
-                    saved.fastMemory != gfxConfig.fastMemory ||
-                    saved.ioTiming != gfxConfig.ioTiming ||
-                    saved.inflightFrames != gfxConfig.inflightFrames
-                gfxConfig = saved
-                perfVisible = meter.isChecked
-                PSPSettings.savePerfMeter(this, perfVisible)
-                perfView.visibility = if (perfVisible) View.VISIBLE else View.GONE
-                if (started) {
-                    // Live options reach the core on the next frame; the
-                    // host ignores restart-only keys in this update.
-                    PSPNativeBridge.updateCoreOptions(
-                        saved.coreOptions(smartProfile.internalResolution),
-                        sessionGeneration
-                    )
-                }
-                Toast.makeText(
-                    this,
-                    if (restartNeeded) {
-                        "Configurações salvas. Resolução/cache/memória/buffer valem ao reiniciar o jogo; o resto já foi aplicado."
-                    } else {
-                        "Configurações do PSP aplicadas (${saved.preset.label})."
-                    },
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
-
-    private fun showControlsSettings() {
-        val density = resources.displayMetrics.density
-        val padding = (16 * density).toInt()
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(padding, padding, padding, padding)
-        }
-        fun slider(label: String, max: Int, progress: Int, format: (Int) -> String): Pair<TextView, SeekBar> {
-            val text = TextView(this).apply { textSize = 14f }
-            val bar = SeekBar(this).apply {
-                this.max = max
-                this.progress = progress
-            }
-            fun update() { text.text = "$label: ${format(bar.progress)}" }
-            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) = update()
-                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-            })
-            update()
-            layout.addView(text)
-            layout.addView(bar)
-            return text to bar
-        }
-        val (_, opacity) = slider("Opacidade geral", 80, PSPSettings.controlOpacity(this) - 20) { "${it + 20}%" }
-        val (_, size) = slider("Tamanho geral", 70, PSPSettings.controlSize(this) - 70) { "${it + 70}%" }
-        val (_, deadzone) = slider("Zona morta do analógico", 40, PSPSettings.analogDeadzone(this)) { "$it%" }
-        val (_, sensitivity) = slider(
-            "Sensibilidade do analógico", 150, PSPSettings.analogSensitivity(this) - 50
-        ) { "${it + 50}%" }
-        val (_, vibration) = slider("Vibração ao tocar", 100, PSPSettings.vibrationIntensity(this)) {
-            if (it == 0) "desligada" else "$it%"
-        }
-        val smart = CheckBox(this).apply {
-            text = "Opacidade inteligente (mais discretos quando não usados)"
-            isChecked = PSPSettings.smartOpacity(this@PSPEmulationActivity)
-        }
-        layout.addView(smart)
-        val floating = CheckBox(this).apply {
-            text = "Analógico flutuante (nasce onde o polegar toca e segue o dedo)"
-            isChecked = PSPSettings.analogFloating(this@PSPEmulationActivity)
-        }
-        layout.addView(floating)
-        val hint = TextView(this).apply {
-            text = "Para mover, redimensionar ou ocultar cada botão: menu ⋮ → Editar layout dos controles."
-            textSize = 12f
-        }
-        layout.addView(hint)
-        val scroll = android.widget.ScrollView(this).apply { addView(layout) }
-        AlertDialog.Builder(this)
-            .setTitle("Controles touch do PSP")
-            .setView(scroll)
-            .setPositiveButton("Salvar") { _, _ ->
-                val opacityValue = opacity.progress + 20
-                val sizeValue = size.progress + 70
-                PSPSettings.saveControlOpacity(this, opacityValue)
-                PSPSettings.saveControlSize(this, sizeValue)
-                PSPSettings.saveSmartOpacity(this, smart.isChecked)
-                PSPSettings.saveAnalogDeadzone(this, deadzone.progress)
-                PSPSettings.saveAnalogSensitivity(this, sensitivity.progress + 50)
-                PSPSettings.saveVibrationIntensity(this, vibration.progress)
-                PSPSettings.saveAnalogFloating(this, floating.isChecked)
-                controls.applyControlSettings(opacityValue, sizeValue, smart.isChecked)
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isGamepadSource(event.source)) {
@@ -1361,9 +798,6 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         private const val MENU_PAUSE = 1
         private const val MENU_CONTROLS = 2
         private const val MENU_STATUS = 3
-        private const val MENU_PROFILE = 4
-        private const val MENU_GRAPHICS = 5
-        private const val MENU_CONTROLS_SETTINGS = 6
         private const val MENU_EXIT = 7
         private const val MENU_SAVE_STATE = 8
         private const val MENU_LOAD_STATE = 9
@@ -1377,8 +811,6 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         private const val MENU_EDIT_TOGGLE_VISIBLE = 17
         private const val MENU_EDIT_PRESETS = 18
         private const val MENU_PERF = 20
-        private const val MENU_CHEATS = 21
-        private const val REQUEST_CHEAT_DB = 4101
         private const val MENU_EDIT_RESET = 19
 
         private const val EXTRA_GAME_ID = "psp_game_id"
