@@ -64,6 +64,8 @@ import com.omnicore.emulator.storage.Ps1Files
 import com.omnicore.emulator.ui.achievements.AchievementsScreen
 import com.omnicore.emulator.ui.n64.N64SettingsDialog
 import com.omnicore.emulator.ui.ps2.PS2SettingsDialog
+import com.omnicore.emulator.ui.psp.PSPCheatsDialog
+import com.omnicore.emulator.ui.psp.PSPSettingsDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,6 +102,8 @@ fun OmniCoreV4App() {
     var biosCount by remember { mutableIntStateOf(0) }
     var showN64Settings by remember { mutableStateOf(false) }
     var showPS2Settings by remember { mutableStateOf(false) }
+    var showPSPSettings by remember { mutableStateOf(false) }
+    var cheatGame by remember { mutableStateOf<GameEntry?>(null) }
 
     LaunchedEffect(Unit) {
         val startup = withContext(Dispatchers.IO) {
@@ -259,19 +263,22 @@ fun OmniCoreV4App() {
                                 }
                             }
                         },
-                        onRemove = { game -> saveSnapshot(games.filterNot { it.id == game.id }) }
+                        onRemove = { game -> saveSnapshot(games.filterNot { it.id == game.id }) },
+                        onCheats = { game -> cheatGame = game }
                     )
                     OmniHubScreen.SYSTEMS -> OmniSystems(
                         games = games,
                         onN64Settings = { showN64Settings = true },
-                        onPS2Settings = { showPS2Settings = true }
+                        onPS2Settings = { showPS2Settings = true },
+                        onPSPSettings = { showPSPSettings = true }
                     )
                     OmniHubScreen.ACHIEVEMENTS -> AchievementsScreen()
                     OmniHubScreen.SETTINGS -> OmniSettings(
                         biosCount = biosCount,
                         onImportBios = { biosPicker.launch(arrayOf("application/octet-stream", "*/*")) },
                         onN64Settings = { showN64Settings = true },
-                        onPS2Settings = { showPS2Settings = true }
+                        onPS2Settings = { showPS2Settings = true },
+                        onPSPSettings = { showPSPSettings = true }
                     )
                 }
             }
@@ -344,6 +351,10 @@ fun OmniCoreV4App() {
 
     if (showN64Settings) N64SettingsDialog(onDismiss = { showN64Settings = false })
     if (showPS2Settings) PS2SettingsDialog(onDismiss = { showPS2Settings = false })
+    if (showPSPSettings) PSPSettingsDialog(onDismiss = { showPSPSettings = false })
+    cheatGame?.let { game ->
+        PSPCheatsDialog(game = game, onDismiss = { cheatGame = null })
+    }
 
     message?.let { text ->
         AlertDialog(
@@ -393,7 +404,8 @@ private fun OmniLibrary(
     onSystem: (ConsoleSystem?) -> Unit,
     onImport: () -> Unit,
     onPlay: (GameEntry) -> Unit,
-    onRemove: (GameEntry) -> Unit
+    onRemove: (GameEntry) -> Unit,
+    onCheats: (GameEntry) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(OmniSort.RECENT) }
@@ -473,7 +485,7 @@ private fun OmniLibrary(
             }
         } else {
             items(shown, key = { it.id }) { game ->
-                OmniGameCard(game, onPlay, { pendingRemoval = game })
+                OmniGameCard(game, onPlay, { pendingRemoval = game }, { onCheats(game) })
             }
         }
         item { Spacer(Modifier.height(4.dp)) }
@@ -519,7 +531,12 @@ private fun OmniHero(games: List<GameEntry>) {
 }
 
 @Composable
-private fun OmniGameCard(game: GameEntry, onPlay: (GameEntry) -> Unit, onRemove: () -> Unit) {
+private fun OmniGameCard(
+    game: GameEntry,
+    onPlay: (GameEntry) -> Unit,
+    onRemove: () -> Unit,
+    onCheats: () -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = OmniPanel),
@@ -549,6 +566,9 @@ private fun OmniGameCard(game: GameEntry, onPlay: (GameEntry) -> Unit, onRemove:
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (game.system == ConsoleSystem.PSP) {
+                TextButton(onClick = onCheats) { Text("Cheats") }
+            }
             TextButton(onClick = onRemove) { Text("Remover") }
             Button(onClick = { onPlay(game) }) { Text("Jogar") }
         }
@@ -559,7 +579,8 @@ private fun OmniGameCard(game: GameEntry, onPlay: (GameEntry) -> Unit, onRemove:
 private fun OmniSystems(
     games: List<GameEntry>,
     onN64Settings: () -> Unit,
-    onPS2Settings: () -> Unit
+    onPS2Settings: () -> Unit,
+    onPSPSettings: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -597,8 +618,10 @@ private fun OmniSystems(
                     }
                     ConsoleSystem.PLAYSTATION_1 ->
                         Text("PCSX-ReARMed • CUE/BIN • CHD/PBP • saves/estados • BIOS opcional", color = OmniTextSoft)
-                    ConsoleSystem.PSP ->
-                        Text("PPSSPP v2.0.2 • runtime :psp • OpenGL ES • resolução nativa 1×", color = OmniTextSoft)
+                    ConsoleSystem.PSP -> {
+                        Text("PPSSPP v2.0.2 • runtime :psp • OpenGL ES • savestates • CWCheat", color = OmniTextSoft)
+                        Button(onClick = onPSPSettings) { Text("Configurar PlayStation Portable") }
+                    }
                     else ->
                         Text("O sistema já faz parte da arquitetura/biblioteca, mas o backend ainda não foi integrado.", color = OmniTextSoft)
                 }
@@ -612,7 +635,8 @@ private fun OmniSettings(
     biosCount: Int,
     onImportBios: () -> Unit,
     onN64Settings: () -> Unit,
-    onPS2Settings: () -> Unit
+    onPS2Settings: () -> Unit,
+    onPSPSettings: () -> Unit
 ) {
     val context = LocalContext.current
     var ps1Preset by remember { mutableStateOf(Ps1Settings.readPreset(context)) }
@@ -672,6 +696,13 @@ private fun OmniSettings(
                 Text("PlayStation 2", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
                 Text("Presets, renderer, resolução, Intro OmniCore, áudio e DualShock 2 touch pertencem somente ao PS2.", color = OmniTextSoft)
                 Button(onClick = onPS2Settings) { Text("Abrir ajustes PS2") }
+            }
+        }
+        item {
+            OmniCard {
+                Text("PlayStation Portable", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+                Text("Presets, gráficos, controles touch, medidor e cheats por jogo pertencem somente ao PSP. Cheats ficam no botão Cheats de cada jogo PSP na biblioteca.", color = OmniTextSoft)
+                Button(onClick = onPSPSettings) { Text("Abrir ajustes PSP") }
             }
         }
         item {

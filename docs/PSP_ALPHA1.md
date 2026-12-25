@@ -1,4 +1,4 @@
-# OmniCore PSP Alpha 8 — black-screen fixes (detach/attach + clean process on exit)
+# OmniCore PSP Alpha 9 — settings and cheats outside the game
 
 ## Status
 
@@ -161,3 +161,28 @@ logs lifecycle events, and surfaces attach errors with tap-to-retry.
 For exit/re-enter, a real exit now ends the `:psp` process after the
 ordered stop, so the next game always starts in a clean process
 instead of reinitialising PPSSPP over stale in-process state.
+
+
+## Alpha 9: settings and cheats outside the game
+
+Device feedback on Alpha 8 confirmed the black-screen fixes. Alpha 9
+moves every PSP configuration out of the in-game menu into the
+emulator UI, matching PS1/PS2/N64:
+
+- New Compose `PSPSettingsDialog` (same shape as the N64/PS2 dialogs),
+  opened from the PSP card in Systems and a new PSP card in Settings:
+  gfx preset, full graphics/performance options, touch controls
+  (opacity/size/deadzone/sensitivity/vibration/smart opacity/floating
+  analog) and the perf meter. Same `PSPSettings` keys as before, so
+  existing choices carry over; changes apply on the next game start.
+  The smart profile is shown as information under the automatic
+  resolution choice (it was only an info toast in-game before).
+- Per-game CWCheat management from a **Cheats** button on PSP games
+  in the library: import `cheat.db`, toggle, manual codes and removal,
+  reusing `PSPCheats` and the same `psp/cheats/<DISCID>.ini` files.
+  The disc id is read from the game content without starting a
+  session (cached image first, typed id as fallback); toggles apply
+  on the next game start, which the runtime already re-applies.
+- The in-game menu is now session-only: pause/continue, save/load
+  state, edit control layout (moves out in a later phase),
+  show/hide controls, show/hide status, perf meter, exit.
