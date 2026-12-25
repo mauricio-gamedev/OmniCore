@@ -24,8 +24,11 @@ jobs:
           set -euo pipefail
           git init .
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git fetch --no-tags origin main
-          git checkout -B main origin/main
+          # Build the ref that triggered this run (push to main or manual
+          # dispatch on any branch), not always main.
+          git fetch --no-tags origin "$GITHUB_REF_NAME"
+          git checkout -B "$GITHUB_REF_NAME" FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Validate 0.9.4 multitouch and smoothness foundation
         shell: bash
@@ -118,7 +121,7 @@ jobs:
           set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
           APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
-          EXPECTED="9490d1ad4666312d6dd9e5b2a20699583919ae80a5536882bcd3f9accc793547"
+          EXPECTED="c108aa2adbf86bd80c783aaab76b04fc9153ba3bc4428a558f6b9d936bd8bc68"
           "$APKSIGNER" verify --print-certs "$APK"
           ACTUAL="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           test "$ACTUAL" = "$EXPECTED" || { echo "ERROR: unexpected DEV signing certificate: $ACTUAL" >&2; exit 1; }
@@ -143,6 +146,9 @@ jobs:
           "$ANDROID_SDK_ROOT/build-tools/36.0.0/zipalign" -v -c -P 16 4 "$APK"
 
       - name: Publish development APK and source bundle
+        # Only main publishes the public dev release; manual dispatch on a
+        # test branch validates the build without overwriting it.
+        if: github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
