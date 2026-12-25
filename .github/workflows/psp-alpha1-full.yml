@@ -148,7 +148,7 @@ jobs:
 
           AAPT="$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt"
           APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
-          EXPECTED=9490d1ad4666312d6dd9e5b2a20699583919ae80a5536882bcd3f9accc793547
+          EXPECTED=c108aa2adbf86bd80c783aaab76b04fc9153ba3bc4428a558f6b9d936bd8bc68
           "$AAPT" dump badging "$BASE_APK" | tee "$BASE_DIR/base-badging.txt"
           grep -q "package: name='com.omnicore.emulator' versionCode='45' versionName='0.11.5'" "$BASE_DIR/base-badging.txt"
           "$APKSIGNER" verify --print-certs "$BASE_APK" > "$BASE_DIR/base-cert.txt"
@@ -247,7 +247,7 @@ jobs:
           APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
           ZIPALIGN="$ANDROID_SDK_ROOT/build-tools/36.0.0/zipalign"
           READELF="$OMNI_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          EXPECTED=9490d1ad4666312d6dd9e5b2a20699583919ae80a5536882bcd3f9accc793547
+          EXPECTED=c108aa2adbf86bd80c783aaab76b04fc9153ba3bc4428a558f6b9d936bd8bc68
 
           unzip -tqq "$APK"
           "$AAPT" dump badging "$APK" | tee build/psp/apk-badging.txt
