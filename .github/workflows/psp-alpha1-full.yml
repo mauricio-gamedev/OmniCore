@@ -110,18 +110,26 @@ jobs:
           echo "OMNI_NDK_HOME=$NDK" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
 
-      - name: Prepare stable development signer
+      - name: Prepare DEV signing from secrets
         shell: bash
+        env:
+          OMNICORE_DEV_KEYSTORE_B64: ${{ secrets.OMNICORE_DEV_KEYSTORE_B64 }}
+          OMNICORE_DEV_KEYSTORE_PASSWORD: ${{ secrets.OMNICORE_DEV_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
+          if [ -z "${OMNICORE_DEV_KEYSTORE_B64:-}" ] || [ -z "${OMNICORE_DEV_KEYSTORE_PASSWORD:-}" ]; then
+            echo "::error::Missing DEV signing secrets. Create OMNICORE_DEV_KEYSTORE_B64 and OMNICORE_DEV_KEYSTORE_PASSWORD in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
           mkdir -p build/signing
-          base64 -d config/omnicore-dev.keystore.b64 > build/signing/omnicore-dev.jks
-          chmod 600 build/signing/omnicore-dev.jks
-          echo "OMNICORE_DEV_KEYSTORE=$GITHUB_WORKSPACE/build/signing/omnicore-dev.jks" >> "$GITHUB_ENV"
-          echo 'OMNICORE_DEV_STORE_PASSWORD=omnicore-dev-2026' >> "$GITHUB_ENV"
-          echo 'OMNICORE_DEV_KEY_ALIAS=omnicore-dev' >> "$GITHUB_ENV"
-          echo 'OMNICORE_DEV_KEY_PASSWORD=omnicore-dev-2026' >> "$GITHUB_ENV"
-
+          printf '%s' "$OMNICORE_DEV_KEYSTORE_B64" | base64 -d > build/signing/omnicore-dev.p12
+          chmod 600 build/signing/omnicore-dev.p12
+          {
+            echo "OMNICORE_DEV_KEYSTORE=$GITHUB_WORKSPACE/build/signing/omnicore-dev.p12"
+            echo "OMNICORE_DEV_STORE_PASSWORD=$OMNICORE_DEV_KEYSTORE_PASSWORD"
+            echo "OMNICORE_DEV_KEY_ALIAS=omnicore-dev"
+            echo "OMNICORE_DEV_KEY_PASSWORD=$OMNICORE_DEV_KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
       - name: Reuse the validated Alpha 6 native payload
         shell: bash
         env:
