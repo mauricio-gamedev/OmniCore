@@ -12,6 +12,7 @@ object PSPStorage {
         val roms: File,
         val saves: File,
         val states: File,
+        val cheats: File,
         val system: File,
         val cache: File
     )
@@ -23,10 +24,11 @@ object PSPStorage {
             roms = File(root, "roms"),
             saves = File(root, "saves"),
             states = File(root, "states"),
+            cheats = File(root, "cheats"),
             system = File(root, "system"),
             cache = File(context.cacheDir, "psp")
         )
-        listOf(paths.root, paths.roms, paths.saves, paths.states, paths.system, paths.cache).forEach {
+        listOf(paths.root, paths.roms, paths.saves, paths.states, paths.cheats, paths.system, paths.cache).forEach {
             check(it.exists() || it.mkdirs()) { "Não foi possível preparar ${it.absolutePath}" }
         }
         installBundledAssets(context, File(paths.system, "PPSSPP"))
@@ -48,31 +50,36 @@ object PSPStorage {
         check(destination.mkdirs() || destination.isDirectory) {
             "Não foi possível criar o diretório de assets PPSSPP."
         }
-        entries.forEach { name -> copyAssetTree(context, "$assetRoot/$name", File(destination, name)) }
+        // Only mark the install complete when every asset actually
+        // copied; a silent partial copy would otherwise be trusted
+        // forever and surface later as missing PPSSPP data.
+        val complete = entries.all { name ->
+            copyAssetTree(context, "$assetRoot/$name", File(destination, name))
+        }
+        check(complete) { "Falha ao copiar os assets PPSSPP; tente abrir o jogo novamente." }
         marker.writeText("PPSSPP assets v2.0.2\n")
     }
 
-    private fun copyAssetTree(context: Context, assetPath: String, destination: File) {
+    private fun copyAssetTree(context: Context, assetPath: String, destination: File): Boolean {
         val children = runCatching { context.assets.list(assetPath).orEmpty() }.getOrDefault(emptyArray())
         if (children.isNotEmpty()) {
-            check(destination.isDirectory || destination.mkdirs()) {
-                "Não foi possível criar ${destination.absolutePath}"
-            }
-            children.forEach { child ->
+            if (!destination.isDirectory && !destination.mkdirs()) return false
+            return children.all { child ->
                 copyAssetTree(context, "$assetPath/$child", File(destination, child))
             }
-            return
         }
 
-        val input = runCatching { context.assets.open(assetPath) }.getOrNull() ?: return
-        destination.parentFile?.let { parent ->
-            check(parent.isDirectory || parent.mkdirs()) { "Não foi possível criar ${parent.absolutePath}" }
-        }
-        BufferedInputStream(input, IO_BUFFER).use { source ->
-            BufferedOutputStream(destination.outputStream(), IO_BUFFER).use { output ->
-                source.copyTo(output, IO_BUFFER)
+        val input = runCatching { context.assets.open(assetPath) }.getOrNull() ?: return false
+        val parent = destination.parentFile
+        if (parent != null && !parent.isDirectory && !parent.mkdirs()) return false
+        return runCatching {
+            BufferedInputStream(input, IO_BUFFER).use { source ->
+                BufferedOutputStream(destination.outputStream(), IO_BUFFER).use { output ->
+                    source.copyTo(output, IO_BUFFER)
+                }
             }
-        }
+            destination.isFile
+        }.getOrDefault(false)
     }
 
     /**

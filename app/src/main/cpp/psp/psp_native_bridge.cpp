@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <string>
 #include <unordered_map>
+#include <vector>
 #include <utility>
 
 namespace {
@@ -51,7 +52,7 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeRuntimeInfo(JNIEnv* en
     return env->NewStringUTF(value.c_str());
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
+extern "C" JNIEXPORT jlong JNICALL
 Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeStart(
     JNIEnv* env,
     jobject,
@@ -61,9 +62,9 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeStart(
     jstring saveDir,
     jint internalResolution,
     jstring coreOptions) {
-    if (!surface) return JNI_FALSE;
+    if (!surface) return 0;
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
-    if (!window) return JNI_FALSE;
+    if (!window) return 0;
 
     omnicore::psp::RuntimeConfig config;
     config.romPath = fromJString(env, romPath);
@@ -72,16 +73,38 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeStart(
     config.internalResolution = static_cast<unsigned>(std::clamp(internalResolution, 1, 2));
     config.coreOptions = parseCoreOptions(fromJString(env, coreOptions));
     const bool valid = !config.romPath.empty() && !config.systemDir.empty() && !config.saveDir.empty();
-    const bool started = valid && omnicore::psp::LibretroHost::instance().start(window, std::move(config));
+    const std::uint64_t generation = valid
+        ? omnicore::psp::LibretroHost::instance().start(window, std::move(config))
+        : 0;
     ANativeWindow_release(window);
-    return started ? JNI_TRUE : JNI_FALSE;
+    return static_cast<jlong>(generation);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeUpdateCoreOptions(
-    JNIEnv* env, jobject, jstring coreOptions) {
+    JNIEnv* env, jobject, jlong generation, jstring coreOptions) {
     omnicore::psp::LibretroHost::instance().updateCoreOptions(
-        parseCoreOptions(fromJString(env, coreOptions)));
+        parseCoreOptions(fromJString(env, coreOptions)),
+        static_cast<std::uint64_t>(generation));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeAttachSurface(
+    JNIEnv* env, jobject, jobject surface, jlong generation) {
+    if (!surface) return JNI_FALSE;
+    ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
+    if (!window) return JNI_FALSE;
+    const bool queued = omnicore::psp::LibretroHost::instance().attachSurface(
+        window, static_cast<std::uint64_t>(generation));
+    ANativeWindow_release(window);
+    return queued ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeDetachSurface(
+    JNIEnv*, jobject, jlong generation) {
+    omnicore::psp::LibretroHost::instance().detachSurface(
+        static_cast<std::uint64_t>(generation));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -92,13 +115,17 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativePerfStats(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeStop(JNIEnv*, jobject) {
-    omnicore::psp::LibretroHost::instance().stop();
+Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeStop(
+    JNIEnv*, jobject, jlong generation) {
+    omnicore::psp::LibretroHost::instance().stop(
+        static_cast<std::uint64_t>(generation));
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeSetPaused(JNIEnv*, jobject, jboolean paused) {
-    omnicore::psp::LibretroHost::instance().setPaused(paused == JNI_TRUE);
+Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeSetPaused(
+    JNIEnv*, jobject, jlong generation, jboolean paused) {
+    omnicore::psp::LibretroHost::instance().setPaused(
+        paused == JNI_TRUE, static_cast<std::uint64_t>(generation));
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -128,14 +155,39 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeSetAnalog(
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeSaveState(
-    JNIEnv* env, jobject, jstring path) {
+    JNIEnv* env, jobject, jlong generation, jstring path) {
     const std::string value = fromJString(env, path);
-    return omnicore::psp::LibretroHost::instance().saveState(value) ? JNI_TRUE : JNI_FALSE;
+    return omnicore::psp::LibretroHost::instance().saveState(
+        value, static_cast<std::uint64_t>(generation)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeLoadState(
-    JNIEnv* env, jobject, jstring path) {
+    JNIEnv* env, jobject, jlong generation, jstring path) {
     const std::string value = fromJString(env, path);
-    return omnicore::psp::LibretroHost::instance().loadState(value) ? JNI_TRUE : JNI_FALSE;
+    return omnicore::psp::LibretroHost::instance().loadState(
+        value, static_cast<std::uint64_t>(generation)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeApplyCheats(
+    JNIEnv* env, jobject, jlong generation, jstring encoded) {
+    // One cheat per line: "<0|1>\t_L 0xADDR 0xVALUE _L ...". Bounded so
+    // a malformed payload can never balloon native memory.
+    const std::string payload = fromJString(env, encoded);
+    if (payload.size() > 4u * 1024u * 1024u) return JNI_FALSE;
+    std::vector<std::pair<bool, std::string>> cheats;
+    std::size_t start = 0;
+    while (start <= payload.size() && cheats.size() < 512) {
+        const std::size_t end = payload.find('\n', start);
+        const std::string line = payload.substr(
+            start, end == std::string::npos ? std::string::npos : end - start);
+        if (line.size() > 2 && line[1] == '\t' && (line[0] == '0' || line[0] == '1')) {
+            cheats.emplace_back(line[0] == '1', line.substr(2));
+        }
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return omnicore::psp::LibretroHost::instance().applyCheats(
+        cheats, static_cast<std::uint64_t>(generation)) ? JNI_TRUE : JNI_FALSE;
 }

@@ -38,6 +38,11 @@ object PSPNativeBridge {
         if (!runtimeLoaded) "Runtime PSP indisponível"
         else runCatching { nativeRuntimeInfo() }.getOrDefault("Runtime PSP carregado")
 
+    /**
+     * Starts a session; returns its generation (>0) or 0 on failure.
+     * Every session-scoped call carries the generation so a previous
+     * Activity can never stop/pause/disturb a newer session.
+     */
     fun start(
         surface: Surface,
         romPath: String,
@@ -45,23 +50,40 @@ object PSPNativeBridge {
         saveDir: String,
         internalResolution: Int = 1,
         coreOptions: String = ""
-    ): Boolean {
-        if (!runtimeLoaded || !surface.isValid || !File(romPath).isFile) return false
+    ): Long {
+        if (!runtimeLoaded || !surface.isValid || !File(romPath).isFile) return 0L
         return runCatching {
             nativeStart(
                 surface, romPath, systemDir, saveDir,
                 internalResolution.coerceIn(1, 2), coreOptions
             )
-        }.getOrDefault(false)
+        }.getOrDefault(0L)
+    }
+
+    /**
+     * Queues a new Android surface for the running session (returning
+     * from the cheat.db picker, minimizing, ...). The core, EGL context
+     * and game state survive; only the EGL window surface is swapped.
+     */
+    fun attachSurface(surface: Surface, generation: Long): Boolean =
+        runtimeLoaded && generation != 0L && surface.isValid &&
+            runCatching { nativeAttachSurface(surface, generation) }
+                .getOrDefault(false)
+
+    /** Queues surface detach; the session stays alive, paused. */
+    fun detachSurface(generation: Long) {
+        if (runtimeLoaded && generation != 0L) {
+            runCatching { nativeDetachSurface(generation) }
+        }
     }
 
     /**
      * Applies live core options ("key=value;...") to the running game.
      * Resolution and other restart-only options are ignored by the host.
      */
-    fun updateCoreOptions(coreOptions: String) {
-        if (runtimeLoaded && coreOptions.isNotBlank()) {
-            runCatching { nativeUpdateCoreOptions(coreOptions) }
+    fun updateCoreOptions(coreOptions: String, generation: Long) {
+        if (runtimeLoaded && generation != 0L && coreOptions.isNotBlank()) {
+            runCatching { nativeUpdateCoreOptions(generation, coreOptions) }
         }
     }
 
@@ -70,29 +92,46 @@ object PSPNativeBridge {
         if (!runtimeLoaded) ""
         else runCatching { nativePerfStats() }.getOrDefault("")
 
-    fun stop() {
+    fun stop(generation: Long) {
         synchronized(inputLock) {
             publishedButtons.fill(false)
             publishedAnalogX = Int.MIN_VALUE
             publishedAnalogY = Int.MIN_VALUE
         }
-        if (runtimeLoaded) runCatching { nativeStop() }
+        if (runtimeLoaded && generation != 0L) {
+            runCatching { nativeStop(generation) }
+        }
     }
 
     /**
      * Blocking savestate request; executed by the native host on the
      * emulation thread between frames. Call from a worker thread only.
      */
-    fun saveState(path: String): Boolean =
-        runtimeLoaded && path.isNotBlank() &&
-            runCatching { nativeSaveState(path) }.getOrDefault(false)
+    fun saveState(path: String, generation: Long): Boolean =
+        runtimeLoaded && generation != 0L && path.isNotBlank() &&
+            runCatching { nativeSaveState(generation, path) }.getOrDefault(false)
 
-    fun loadState(path: String): Boolean =
-        runtimeLoaded && path.isNotBlank() &&
-            runCatching { nativeLoadState(path) }.getOrDefault(false)
+    fun loadState(path: String, generation: Long): Boolean =
+        runtimeLoaded && generation != 0L && path.isNotBlank() &&
+            runCatching { nativeLoadState(generation, path) }.getOrDefault(false)
 
-    fun setPaused(paused: Boolean) {
-        if (runtimeLoaded) runCatching { nativeSetPaused(paused) }
+    /**
+     * Blocking CWCheat application via the core's retro_cheat_set API,
+     * executed on the emulation thread between frames. Each cheat is
+     * (enabled, "_L 0xADDR 0xVALUE _L ..."). Worker thread only.
+     */
+    fun applyCheats(cheats: List<Pair<Boolean, String>>, generation: Long): Boolean {
+        if (!runtimeLoaded || generation == 0L) return false
+        val encoded = cheats.joinToString("\n") { (enabled, code) ->
+            (if (enabled) "1" else "0") + "\t" + code
+        }
+        return runCatching { nativeApplyCheats(generation, encoded) }.getOrDefault(false)
+    }
+
+    fun setPaused(paused: Boolean, generation: Long) {
+        if (runtimeLoaded && generation != 0L) {
+            runCatching { nativeSetPaused(generation, paused) }
+        }
     }
 
     fun isRunning(): Boolean =
@@ -188,15 +227,18 @@ object PSPNativeBridge {
     private external fun nativeStart(
         surface: Surface, romPath: String, systemDir: String, saveDir: String,
         internalResolution: Int, coreOptions: String
-    ): Boolean
-    private external fun nativeUpdateCoreOptions(coreOptions: String)
+    ): Long
+    private external fun nativeAttachSurface(surface: Surface, generation: Long): Boolean
+    private external fun nativeDetachSurface(generation: Long)
+    private external fun nativeUpdateCoreOptions(generation: Long, coreOptions: String)
     private external fun nativePerfStats(): String
-    private external fun nativeStop()
-    private external fun nativeSetPaused(paused: Boolean)
+    private external fun nativeStop(generation: Long)
+    private external fun nativeSetPaused(generation: Long, paused: Boolean)
     private external fun nativeIsRunning(): Boolean
     private external fun nativeLastMessage(): String
     private external fun nativeSetButton(button: Int, pressed: Boolean)
     private external fun nativeSetAnalog(x: Float, y: Float)
-    private external fun nativeSaveState(path: String): Boolean
-    private external fun nativeLoadState(path: String): Boolean
+    private external fun nativeSaveState(generation: Long, path: String): Boolean
+    private external fun nativeLoadState(generation: Long, path: String): Boolean
+    private external fun nativeApplyCheats(generation: Long, encoded: String): Boolean
 }

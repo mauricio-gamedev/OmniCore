@@ -1,4 +1,4 @@
-# OmniCore PSP Alpha 5 — configuration system, perf meter, host optimization
+# OmniCore PSP Alpha 8 — black-screen fixes (detach/attach + clean process on exit)
 
 ## Status
 
@@ -89,3 +89,75 @@ Game images remain user-supplied. The app does not bundle games or proprietary f
 The PSP-only workflow is generic: it triggers on any `agent/**` branch, reads the PPSSPP tag/commit from `config/ppsspp-pin.txt` and the app version from `app/build.gradle.kts`, builds the pinned PPSSPP core for ARM64 and ARMv7, builds/signs the APK, validates retained PS1/N64 libraries, checks the development signer and 16 KB alignment, and uploads the test artifact (`OmniCore-PSP-test-APK`, 14-day retention). The candidate is not considered complete until CI passes for the current head **and** the physical-device checks below are done. This branch is stacked on the Alpha 1 branch; PR #1 stays draft until its own disposition is decided.
 
 Physical-device checks still required for Alpha 2: install over Alpha 1 and confirm library/saves are preserved, a game that worked on Alpha 1 still boots, visible game image fills the intended viewport without distortion, 3D depth remains correct in scenes such as God of War, touch and physical input work, audio stays continuous, pause/resume/relaunch do not leave a black surface, automatic and explicit PSP import still work, an Alpha 1 save state loads or fails gracefully (test without deleting the original), and auto/1×/2× resolution still applies. Performance gains must be measured on-device; no FPS increase is claimed from code inspection alone.
+
+
+## Phase 3.1 (Alpha 6): CWCheat + audit
+
+- PPSSPP-style cheat system: the real disc id is read from the image
+  (UMD_DATA.BIN for ISO/CSO, PARAM.SFO DISC_ID for PBP; manual entry as a
+  conscious fallback), the user imports their own `cheat.db` (CWCheat
+  format, never bundled), only the exact disc-id section is extracted,
+  and the per-game list is stored as a PPSSPP-compatible `<DISCID>.ini`.
+  Re-import preserves on/off choices and manual cheats without
+  duplicating. Cheats apply through the core's real libretro API
+  (`retro_cheat_reset`/`retro_cheat_set` with `ppsspp_cheats=enabled`)
+  on the emulation thread between frames, and are reapplied on game
+  start. Manual CWCheat entry and per-cheat removal are in the menu.
+- Audit fixes: core-option value pointer no longer dangles across
+  threads; savestate/cheat requests use shared ownership so a timeout
+  cannot leave a dangling request; letterbox clear rounds up so no 1px
+  stale strip remains; CSO blocks that inflate short are rejected
+  instead of zero-padded; PPSSPP asset install only writes its
+  completion marker when every file actually copied.
+- Known limits: cheat codes are region-specific (exact disc id match),
+  `_M` master lines are skipped, and a cheat that writes bad memory can
+  still crash the game exactly as in PPSSPP. No Vulkan, no frame skip,
+  no ROM/BIOS/firmware, no bundled cheat database.
+
+## Alpha 7: session lifecycle fixes (device feedback on Alpha 6)
+
+Alpha 6 cheats worked on device, but importing `cheat.db` restarted the
+game, frame time spiked to 16-20ms with occasional FPS drops (Alpha 5
+was 59-61 FPS, zero drops, ~2.1ms max), and re-entering a game
+sometimes never loaded until the app was killed. Root causes and fixes:
+
+- `surfaceDestroyed()` stopped the core, so opening the file picker
+  (which destroys the Android surface) killed the session and returning
+  reloaded the game from scratch, recompiling shaders (the frame-time
+  spike and drops). Now the surface only detaches: the EGL window
+  surface is swapped for a 1x1 pbuffer on the emulation thread, the
+  EGL context, core and game state survive, and returning reattaches a
+  new window surface to the same session and presents the last frame.
+  No context reset, no reload; cheats apply live while paused/detached.
+  A lost EGL swap likewise detaches and waits for reattach instead of
+  ending the session.
+- Exit/re-enter raced the native singleton: a previous Activity's async
+  `stop()` could join the emulation thread while a new Activity's
+  `start()` assigned it. Start/stop are now serialized on a lifecycle
+  lock, every session carries a generation, and stale stop/pause/
+  savestate/cheat/option calls from a previous Activity are ignored
+  instead of killing or disturbing the newer session. Native state
+  (options, pending requests, input, perf counters, hw-render callback)
+  is reset between sessions.
+- Perf meter hygiene: counters reset on start/attach/resume, the first
+  frame after start/attach/resume cannot become the worst frame or a
+  phantom drop, and audio silence while paused/detached is not counted
+  as underrun. The cheat engine stays enabled (toggling
+  `ppsspp_cheats` live is not a proven PPSSPP libretro path); with no
+  enabled cheats it only walks an empty/disabled list per frame.
+- Start/preparation failures and a core that ends on its own now show a
+  visible error with tap-to-retry instead of a silent black screen.
+
+## Alpha 8: black-screen fixes (device feedback on Alpha 7)
+
+Alpha 7 stopped the cheat.db import restart but returning from the
+picker (and exit/re-enter) left a black screen. Root cause of the
+import case, confirmed in code: detach destroyed the current 1x1 EGL
+pbuffer and nulled `eglConfig_`, so every reattach failed with
+EGL_BAD_CONFIG. Alpha 8 keeps the pbuffer and config alive while
+detached (pbuffer dies after a successful attach or in teardown),
+resets all EGL handles in `destroyEgl()` with `eglReleaseThread()`,
+logs lifecycle events, and surfaces attach errors with tap-to-retry.
+For exit/re-enter, a real exit now ends the `:psp` process after the
+ordered stop, so the next game always starts in a clean process
+instead of reinitialising PPSSPP over stale in-process state.

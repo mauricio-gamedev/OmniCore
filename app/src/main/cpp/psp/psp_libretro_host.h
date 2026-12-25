@@ -16,7 +16,10 @@
 #include <string>
 #include <chrono>
 #include <thread>
+#include <memory>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace omnicore::psp {
 
@@ -36,22 +39,41 @@ public:
     static LibretroHost& instance();
 
     bool hasCore();
-    bool start(ANativeWindow* window, RuntimeConfig config);
-    void stop();
-    void setPaused(bool paused);
+    // Starts a session and returns its generation (>0), or 0 on failure.
+    // Every later call for this session carries the generation, so a late
+    // stop/pause/request from a previous Activity can never kill or
+    // disturb a newer session in the same :psp process.
+    std::uint64_t start(ANativeWindow* window, RuntimeConfig config);
+    // generation == 0 forces a stop (destructor/internal use only).
+    void stop(std::uint64_t generation = 0);
+    // Surface detach/reattach: opening the cheat.db file picker (or any
+    // screen over the game) destroys the Android surface. The session,
+    // core and EGL context survive; only the EGL window surface is
+    // swapped, on the emulation thread between frames. Neither call
+    // blocks waiting for the emulation thread.
+    bool attachSurface(ANativeWindow* window, std::uint64_t generation);
+    void detachSurface(std::uint64_t generation);
+    void setPaused(bool paused, std::uint64_t generation = 0);
     void setButton(unsigned retroPadId, bool pressed);
     void setAnalog(float x, float y);
     // Blocking savestate requests, executed on the emulation thread between
     // frames (never concurrently with retro_run). Safe to call while paused.
-    bool saveState(const std::string& path);
-    bool loadState(const std::string& path);
+    bool saveState(const std::string& path, std::uint64_t generation = 0);
+    bool loadState(const std::string& path, std::uint64_t generation = 0);
+    // Blocking CWCheat application through the core's real libretro
+    // cheat API (retro_cheat_reset + retro_cheat_set), executed on the
+    // emulation thread between frames. Each entry is (enabled, code)
+    // where code is space-separated "_L 0xADDR 0xVALUE" lines.
+    bool applyCheats(const std::vector<std::pair<bool, std::string>>& cheats,
+                    std::uint64_t generation = 0);
 
     bool running() const { return running_.load(std::memory_order_acquire); }
     std::string lastMessage() const;
     // Merges live core options and flags them for the core to re-read on
     // the next retro_run (RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE).
     // Restart-only and safety options are ignored here.
-    void updateCoreOptions(const std::unordered_map<std::string, std::string>& options);
+    void updateCoreOptions(const std::unordered_map<std::string, std::string>& options,
+                           std::uint64_t generation = 0);
     // Real presented-FPS / frame-time summary since the previous call.
     // Reading it resets the measurement window; cost is a few atomic
     // exchanges, so polling it twice a second is effectively free.
@@ -78,6 +100,8 @@ private:
         std::size_t (*serializeSize)() = nullptr;
         bool (*serialize)(void*, std::size_t) = nullptr;
         bool (*unserialize)(const void*, std::size_t) = nullptr;
+        void (*cheatReset)() = nullptr;
+        void (*cheatSet)(unsigned, bool, const char*) = nullptr;
     };
 
     static constexpr std::size_t kAudioCapacityFrames = 32768;
@@ -87,6 +111,10 @@ private:
     LibretroHost(const LibretroHost&) = delete;
     LibretroHost& operator=(const LibretroHost&) = delete;
 
+    void stopLocked();
+    bool isCurrentSession(std::uint64_t generation) const;
+    void processSurfaceRequests();
+    void resetPerfWindow();
     bool loadApi();
     void resetApi();
     bool initEgl();
@@ -108,6 +136,12 @@ private:
     };
     bool requestState(bool save, const std::string& path);
     void processStateRequests();
+    struct CheatRequest {
+        std::vector<std::pair<bool, std::string>> cheats;
+        bool done = false;
+        bool success = false;
+    };
+    void processCheatRequests();
     bool writeStateFile(const std::string& path);
     bool readStateFile(const std::string& path);
     void markStartup(bool success, const std::string& message);
@@ -132,8 +166,17 @@ private:
     RuntimeConfig config_;
     ANativeWindow* window_ = nullptr;
     EGLDisplay display_ = EGL_NO_DISPLAY;
+    EGLConfig eglConfig_ = nullptr;
     EGLSurface eglSurface_ = EGL_NO_SURFACE;
+    // 1x1 pbuffer kept current while the window surface is detached, so
+    // the EGL context (and every GL object the core created) stays alive
+    // without an Android surface.
+    EGLSurface pbufferSurface_ = EGL_NO_SURFACE;
     EGLContext eglContext_ = EGL_NO_CONTEXT;
+    std::atomic<bool> surfaceAttached_{false};
+    std::mutex surfaceMutex_;
+    ANativeWindow* pendingWindow_ = nullptr;
+    bool detachPending_ = false;
     GLuint coreFramebuffer_ = 0;
     GLuint coreTexture_ = 0;
     GLuint coreDepthBuffer_ = 0;
@@ -146,6 +189,11 @@ private:
     abi::retro_hw_render_callback hwRender_{};
     bool hwContextInitialized_ = false;
 
+    // Serializes start/stop across Activities in the :psp process: a new
+    // session can never assign thread_ while a previous stop() is still
+    // joining it (the old exit/re-enter black screen).
+    std::mutex lifecycleMutex_;
+    std::atomic<std::uint64_t> sessionGeneration_{0};
     std::thread thread_;
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> paused_{false};
@@ -169,7 +217,10 @@ private:
     std::atomic<bool> gameLoaded_{false};
     std::mutex stateMutex_;
     std::condition_variable stateCondition_;
-    StateRequest* pendingState_ = nullptr;
+    // Shared ownership: if a blocking request times out, the emulation
+    // thread may still hold the request; it must never dangle.
+    std::shared_ptr<StateRequest> pendingState_;
+    std::shared_ptr<CheatRequest> pendingCheats_;
     std::mutex optionMutex_;
     std::unordered_map<std::string, std::string> options_;
     std::atomic<bool> optionsUpdated_{false};
@@ -182,6 +233,7 @@ private:
     std::atomic<std::uint64_t> perfLateFrames_{0};
     std::atomic<std::uint64_t> audioUnderrunFrames_{0};
     std::atomic<std::uint64_t> audioDroppedFrames_{0};
+    std::atomic<bool> perfSkipWorst_{true};
     std::mutex perfMutex_;
     std::chrono::steady_clock::time_point perfWindowStart_{};
 

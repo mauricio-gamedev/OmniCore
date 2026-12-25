@@ -98,6 +98,12 @@ GLuint compilePresenterShader(GLenum type, const char* source, std::string& erro
 
 }  // namespace
 
+void logLifecycle(const char* event, std::uint64_t generation, bool ok) {
+    __android_log_print(ANDROID_LOG_INFO, "OmniCore-PSP",
+                        "lifecycle %s gen=%llu ok=%d", event,
+                        static_cast<unsigned long long>(generation), ok ? 1 : 0);
+}
+
 LibretroHost* LibretroHost::active_ = nullptr;
 
 LibretroHost& LibretroHost::instance() {
@@ -122,24 +128,58 @@ bool LibretroHost::hasCore() {
     return valid;
 }
 
-bool LibretroHost::start(ANativeWindow* window, RuntimeConfig config) {
-    stop();
+bool LibretroHost::isCurrentSession(std::uint64_t generation) const {
+    return generation == 0 ||
+        generation == sessionGeneration_.load(std::memory_order_acquire);
+}
+
+std::uint64_t LibretroHost::start(ANativeWindow* window, RuntimeConfig config) {
+    // One lifecycle transition at a time, across Activities: the old
+    // code let a previous Activity's async stop() join thread_ while a
+    // new Activity's start() assigned it, which is undefined behaviour
+    // and left re-entered games on a black screen until the app died.
+    std::lock_guard<std::mutex> lifecycleLock(lifecycleMutex_);
+    stopLocked();
     if (!window || config.romPath.empty() || config.systemDir.empty() || config.saveDir.empty()) {
         setMessage("PSP: argumentos de inicialização inválidos.");
-        return false;
+        return 0;
     }
 
+    const std::uint64_t generation =
+        sessionGeneration_.fetch_add(1, std::memory_order_acq_rel) + 1;
     ANativeWindow_acquire(window);
     window_ = window;
     config_ = std::move(config);
     stopRequested_.store(false, std::memory_order_release);
     paused_.store(false, std::memory_order_release);
     running_.store(false, std::memory_order_release);
+    gameLoaded_.store(false, std::memory_order_release);
+    surfaceAttached_.store(false, std::memory_order_release);
     buttons_.store(0, std::memory_order_release);
     analogX_.store(0, std::memory_order_release);
     analogY_.store(0, std::memory_order_release);
     audioRead_.store(0, std::memory_order_release);
     audioWrite_.store(0, std::memory_order_release);
+    targetFps_.store(59.94, std::memory_order_release);
+    hwRender_ = {};
+    hwContextInitialized_ = false;
+    {
+        std::lock_guard<std::mutex> lock(surfaceMutex_);
+        if (pendingWindow_) ANativeWindow_release(pendingWindow_);
+        pendingWindow_ = nullptr;
+        detachPending_ = false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        pendingState_.reset();
+        pendingCheats_.reset();
+    }
+    {
+        std::lock_guard<std::mutex> lock(optionMutex_);
+        options_.clear();
+        optionsUpdated_.store(false, std::memory_order_release);
+    }
+    resetPerfWindow();
     {
         std::lock_guard<std::mutex> lock(startupMutex_);
         startupComplete_ = false;
@@ -159,12 +199,19 @@ bool LibretroHost::start(ANativeWindow* window, RuntimeConfig config) {
     if (!success) {
         stopRequested_.store(true, std::memory_order_release);
         startupCondition_.notify_all();
-        stop();
+        stopLocked();
+        return 0;
     }
-    return success;
+    return generation;
 }
 
-void LibretroHost::stop() {
+void LibretroHost::stop(std::uint64_t generation) {
+    std::lock_guard<std::mutex> lifecycleLock(lifecycleMutex_);
+    if (!isCurrentSession(generation)) return;  // stale Activity: not ours to kill
+    stopLocked();
+}
+
+void LibretroHost::stopLocked() {
     stopRequested_.store(true, std::memory_order_release);
     startupCondition_.notify_all();
     stateCondition_.notify_all();
@@ -172,10 +219,172 @@ void LibretroHost::stop() {
         thread_.join();
     }
     running_.store(false, std::memory_order_release);
+    gameLoaded_.store(false, std::memory_order_release);
+    surfaceAttached_.store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(surfaceMutex_);
+        if (pendingWindow_) ANativeWindow_release(pendingWindow_);
+        pendingWindow_ = nullptr;
+        detachPending_ = false;
+    }
 }
 
-void LibretroHost::setPaused(bool paused) {
-    paused_.store(paused, std::memory_order_release);
+bool LibretroHost::attachSurface(ANativeWindow* window, std::uint64_t generation) {
+    if (!window || !isCurrentSession(generation) ||
+        stopRequested_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    ANativeWindow_acquire(window);
+    std::lock_guard<std::mutex> lock(surfaceMutex_);
+    if (pendingWindow_) ANativeWindow_release(pendingWindow_);
+    pendingWindow_ = window;
+    detachPending_ = false;
+    return true;
+}
+
+void LibretroHost::detachSurface(std::uint64_t generation) {
+    if (!isCurrentSession(generation)) return;
+    std::lock_guard<std::mutex> lock(surfaceMutex_);
+    if (pendingWindow_) ANativeWindow_release(pendingWindow_);
+    pendingWindow_ = nullptr;
+    detachPending_ = true;
+}
+
+// Runs only on the emulation thread, between frames. The EGL context is
+// never destroyed here: detaching swaps the window surface for a 1x1
+// pbuffer, so the core's GL objects (and the game itself) survive the
+// cheat.db file picker, minimizing, or any screen over the game. No
+// context_reset, no shader recompile, no game reload.
+void LibretroHost::processSurfaceRequests() {
+    ANativeWindow* attachWindow = nullptr;
+    bool detach = false;
+    {
+        std::lock_guard<std::mutex> lock(surfaceMutex_);
+        attachWindow = pendingWindow_;
+        pendingWindow_ = nullptr;
+        detach = detachPending_;
+        detachPending_ = false;
+    }
+    if (!attachWindow && !detach) return;
+    if (display_ == EGL_NO_DISPLAY || eglContext_ == EGL_NO_CONTEXT) {
+        if (attachWindow) ANativeWindow_release(attachWindow);
+        return;
+    }
+
+    if (detach && !attachWindow) {
+        if (!surfaceAttached_.load(std::memory_order_acquire) &&
+            eglSurface_ == EGL_NO_SURFACE) {
+            return;
+        }
+        if (pbufferSurface_ == EGL_NO_SURFACE) {
+            const EGLint pbufferAttributes[] = {
+                EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE
+            };
+            pbufferSurface_ = eglCreatePbufferSurface(
+                display_, eglConfig_, pbufferAttributes);
+        }
+        if (pbufferSurface_ != EGL_NO_SURFACE) {
+            eglMakeCurrent(display_, pbufferSurface_, pbufferSurface_, eglContext_);
+        } else {
+            eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        }
+        if (eglSurface_ != EGL_NO_SURFACE) {
+            eglDestroySurface(display_, eglSurface_);
+            eglSurface_ = EGL_NO_SURFACE;
+        }
+        // Alpha 8: keep the pbuffer (it is the current surface) and
+        // eglConfig_ alive while detached. Destroying the current
+        // pbuffer and nulling the config made every reattach fail
+        // with EGL_BAD_CONFIG: black screen with the game alive
+        // underneath. The pbuffer dies after a successful attach or
+        // in destroyEgl(); the config belongs to the session.
+        surfaceAttached_.store(false, std::memory_order_release);
+        if (window_) {
+            ANativeWindow_release(window_);
+            window_ = nullptr;
+        }
+        surfaceAttached_.store(false, std::memory_order_release);
+        logLifecycle("detach", sessionGeneration_.load(std::memory_order_acquire), true);
+        return;
+    }
+
+    // Attach (possibly replacing a previous window surface).
+    if (eglConfig_ == nullptr) {
+        // Defensive: a config must exist for the whole session; if a
+        // previous teardown path lost it, choose one again instead of
+        // failing every attach forever.
+        const EGLint configAttributes[] = {
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+            EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 0,
+            EGL_NONE
+        };
+        EGLConfig config = nullptr;
+        EGLint count = 0;
+        if (eglChooseConfig(display_, configAttributes, &config, 1, &count) == EGL_TRUE &&
+            count >= 1) {
+            eglConfig_ = config;
+        }
+    }
+    EGLint nativeFormat = 0;
+    eglGetConfigAttrib(display_, eglConfig_, EGL_NATIVE_VISUAL_ID, &nativeFormat);
+    if (nativeFormat != 0) {
+        ANativeWindow_setBuffersGeometry(attachWindow, 0, 0, nativeFormat);
+    }
+    EGLSurface newSurface =
+        eglCreateWindowSurface(display_, eglConfig_, attachWindow, nullptr);
+    if (newSurface == EGL_NO_SURFACE) {
+        ANativeWindow_release(attachWindow);
+        setMessage("PSP: não foi possível recriar a superfície gráfica. Toque aqui para tentar de novo.");
+        logLifecycle("attach", sessionGeneration_.load(std::memory_order_acquire), false);
+        return;
+    }
+    if (eglMakeCurrent(display_, newSurface, newSurface, eglContext_) != EGL_TRUE) {
+        eglDestroySurface(display_, newSurface);
+        ANativeWindow_release(attachWindow);
+        setMessage("PSP: não foi possível retomar a superfície gráfica. Toque aqui para tentar de novo.");
+        logLifecycle("attach", sessionGeneration_.load(std::memory_order_acquire), false);
+        return;
+    }
+    eglSwapInterval(display_, 0);
+    if (pbufferSurface_ != EGL_NO_SURFACE) {
+        // The window surface is current now; the detach pbuffer can go.
+        eglDestroySurface(display_, pbufferSurface_);
+        pbufferSurface_ = EGL_NO_SURFACE;
+    }
+    if (eglSurface_ != EGL_NO_SURFACE) eglDestroySurface(display_, eglSurface_);
+    if (window_) ANativeWindow_release(window_);
+    eglSurface_ = newSurface;
+    window_ = attachWindow;
+    surfaceAttached_.store(true, std::memory_order_release);
+    resetPerfWindow();
+    // Show the last rendered frame immediately, even while paused, so
+    // returning from the file picker never flashes black.
+    presentFrame();
+    eglSwapBuffers(display_, eglSurface_);
+    logLifecycle("attach", sessionGeneration_.load(std::memory_order_acquire), true);
+    setMessage("PSP: superfície retomada.");
+}
+
+void LibretroHost::resetPerfWindow() {
+    perfFrames_.store(0, std::memory_order_relaxed);
+    perfWorkUs_.store(0, std::memory_order_relaxed);
+    perfWorstUs_.store(0, std::memory_order_relaxed);
+    perfLateFrames_.store(0, std::memory_order_relaxed);
+    audioUnderrunFrames_.store(0, std::memory_order_relaxed);
+    audioDroppedFrames_.store(0, std::memory_order_relaxed);
+    perfSkipWorst_.store(true, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(perfMutex_);
+    perfWindowStart_ = {};
+}
+
+void LibretroHost::setPaused(bool paused, std::uint64_t generation) {
+    if (!isCurrentSession(generation)) return;
+    const bool wasPaused = paused_.exchange(paused, std::memory_order_acq_rel);
+    // Resuming starts a fresh measurement window: the pause/import gap
+    // must not pollute worst-frame or drop counters.
+    if (wasPaused && !paused) resetPerfWindow();
 }
 
 void LibretroHost::setButton(unsigned retroPadId, bool pressed) {
@@ -195,11 +404,13 @@ void LibretroHost::setAnalog(float x, float y) {
     analogY_.store(sy, std::memory_order_release);
 }
 
-bool LibretroHost::saveState(const std::string& path) {
+bool LibretroHost::saveState(const std::string& path, std::uint64_t generation) {
+    if (!isCurrentSession(generation)) return false;
     return requestState(true, path);
 }
 
-bool LibretroHost::loadState(const std::string& path) {
+bool LibretroHost::loadState(const std::string& path, std::uint64_t generation) {
+    if (!isCurrentSession(generation)) return false;
     return requestState(false, path);
 }
 
@@ -213,35 +424,35 @@ bool LibretroHost::requestState(bool save, const std::string& path) {
         setMessage("PSP: o jogo ainda não está rodando para salvar/carregar estado.");
         return false;
     }
-    StateRequest request;
-    request.save = save;
-    request.path = path;
+    auto request = std::make_shared<StateRequest>();
+    request->save = save;
+    request->path = path;
     std::unique_lock<std::mutex> lock(stateMutex_);
     if (pendingState_ != nullptr) {
         setMessage("PSP: já existe uma operação de estado em andamento.");
         return false;
     }
-    pendingState_ = &request;
+    pendingState_ = request;
     const bool completed = stateCondition_.wait_for(
         lock, std::chrono::seconds(20), [&] {
-            return request.done || stopRequested_.load(std::memory_order_acquire);
+            return request->done || stopRequested_.load(std::memory_order_acquire);
         });
-    if (pendingState_ == &request) pendingState_ = nullptr;
-    if (!completed || !request.done) {
+    if (pendingState_ == request) pendingState_.reset();
+    if (!completed || !request->done) {
         setMessage("PSP: a operação de estado não concluiu a tempo.");
         return false;
     }
-    return request.success;
+    return request->success;
 }
 
 // Runs only on the emulation thread, between retro_run calls (also while
 // paused), so serialize/unserialize never race the core.
 void LibretroHost::processStateRequests() {
-    StateRequest* request = nullptr;
+    std::shared_ptr<StateRequest> request;
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
         request = pendingState_;
-        pendingState_ = nullptr;
+        pendingState_.reset();
     }
     if (!request) return;
     bool success = false;
@@ -251,6 +462,72 @@ void LibretroHost::processStateRequests() {
         success = writeStateFile(request->path);
     } else {
         success = readStateFile(request->path);
+    }
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        request->success = success;
+        request->done = true;
+    }
+    stateCondition_.notify_all();
+}
+
+bool LibretroHost::applyCheats(
+    const std::vector<std::pair<bool, std::string>>& cheats,
+    std::uint64_t generation) {
+    if (!isCurrentSession(generation)) return false;
+    if (!running_.load(std::memory_order_acquire) ||
+        !gameLoaded_.load(std::memory_order_acquire)) {
+        setMessage("PSP: o jogo ainda não está rodando para aplicar cheats.");
+        return false;
+    }
+    auto request = std::make_shared<CheatRequest>();
+    request->cheats = cheats;
+    std::unique_lock<std::mutex> lock(stateMutex_);
+    if (pendingCheats_ != nullptr) {
+        setMessage("PSP: já existe uma aplicação de cheats em andamento.");
+        return false;
+    }
+    pendingCheats_ = request;
+    const bool completed = stateCondition_.wait_for(
+        lock, std::chrono::seconds(15), [&] {
+            return request->done || stopRequested_.load(std::memory_order_acquire);
+        });
+    if (pendingCheats_ == request) pendingCheats_.reset();
+    if (!completed || !request->done) {
+        setMessage("PSP: a aplicação de cheats não concluiu a tempo.");
+        return false;
+    }
+    return request->success;
+}
+
+// Runs only on the emulation thread, between retro_run calls (also while
+// paused). PPSSPP's libretro cheat API rewrites its own per-game cheat
+// file and re-runs its CWCheat engine; the app keeps the named master
+// list separately so cheat names are never lost.
+void LibretroHost::processCheatRequests() {
+    std::shared_ptr<CheatRequest> request;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        request = pendingCheats_;
+        pendingCheats_.reset();
+    }
+    if (!request) return;
+    bool success = false;
+    if (!gameLoaded_.load(std::memory_order_acquire)) {
+        setMessage("PSP: nenhum jogo carregado para aplicar cheats.");
+    } else if (!api_.cheatReset || !api_.cheatSet) {
+        setMessage("PSP: este core não expõe a API de cheats (retro_cheat_set ausente).");
+    } else {
+        api_.cheatReset();
+        unsigned index = 0;
+        for (const auto& [enabled, code] : request->cheats) {
+            if (!code.empty()) {
+                api_.cheatSet(index, enabled, code.c_str());
+            }
+            ++index;
+        }
+        success = true;
+        setMessage("Cheats aplicados.");
     }
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
@@ -380,6 +657,10 @@ bool LibretroHost::loadApi() {
         dlsym(api_.handle, "retro_serialize"));
     api_.unserialize = reinterpret_cast<decltype(api_.unserialize)>(
         dlsym(api_.handle, "retro_unserialize"));
+    api_.cheatReset = reinterpret_cast<decltype(api_.cheatReset)>(
+        dlsym(api_.handle, "retro_cheat_reset"));
+    api_.cheatSet = reinterpret_cast<decltype(api_.cheatSet)>(
+        dlsym(api_.handle, "retro_cheat_set"));
     if (api_.apiVersion() != 1) {
         setMessage("Versão da ABI libretro do PPSSPP incompatível.");
         resetApi();
@@ -409,7 +690,7 @@ bool LibretroHost::initEgl() {
     }
 
     const EGLint configAttributes[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
         EGL_RED_SIZE, 8,
         EGL_GREEN_SIZE, 8,
@@ -422,10 +703,24 @@ bool LibretroHost::initEgl() {
     EGLConfig config = nullptr;
     EGLint count = 0;
     if (eglChooseConfig(display_, configAttributes, &config, 1, &count) != EGL_TRUE || count < 1) {
+        // Some drivers refuse the combined window+pbuffer request; the
+        // window surface is the one that must work, detach then falls
+        // back to releasing the context current-ness.
+        const EGLint windowOnlyAttributes[] = {
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+            EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 0,
+            EGL_NONE
+        };
+        if (eglChooseConfig(display_, windowOnlyAttributes, &config, 1, &count) != EGL_TRUE ||
+            count < 1) {
         setMessage("PSP: não foi possível escolher uma configuração EGL ES2.");
         destroyEgl();
         return false;
+        }
     }
+    eglConfig_ = config;
 
     EGLint nativeFormat = 0;
     eglGetConfigAttrib(display_, config, EGL_NATIVE_VISUAL_ID, &nativeFormat);
@@ -452,6 +747,7 @@ bool LibretroHost::initEgl() {
         return false;
     }
     eglSwapInterval(display_, 0);
+    surfaceAttached_.store(true, std::memory_order_release);
     return true;
 }
 
@@ -628,8 +924,9 @@ void LibretroHost::presentFrame() {
     if (scaleX < 1.0f || scaleY < 1.0f) {
         glEnable(GL_SCISSOR_TEST);
         if (scaleX < 1.0f) {
-            const GLsizei bar =
-                static_cast<GLsizei>((1.0f - scaleX) * 0.5f * surfaceWidth);
+            // Ceil so rounding never leaves a 1px stale strip uncleared.
+            const GLsizei bar = static_cast<GLsizei>(std::ceil(
+                (1.0f - scaleX) * 0.5f * static_cast<float>(surfaceWidth)));
             if (bar > 0) {
                 glScissor(0, 0, bar, surfaceHeight);
                 glClear(GL_COLOR_BUFFER_BIT);
@@ -637,8 +934,8 @@ void LibretroHost::presentFrame() {
                 glClear(GL_COLOR_BUFFER_BIT);
             }
         } else {
-            const GLsizei bar =
-                static_cast<GLsizei>((1.0f - scaleY) * 0.5f * surfaceHeight);
+            const GLsizei bar = static_cast<GLsizei>(std::ceil(
+                (1.0f - scaleY) * 0.5f * static_cast<float>(surfaceHeight)));
             if (bar > 0) {
                 glScissor(0, 0, surfaceWidth, bar);
                 glClear(GL_COLOR_BUFFER_BIT);
@@ -813,13 +1110,22 @@ void LibretroHost::destroyEgl() {
             eglDestroySurface(display_, eglSurface_);
             eglSurface_ = EGL_NO_SURFACE;
         }
+        if (pbufferSurface_ != EGL_NO_SURFACE) {
+            eglDestroySurface(display_, pbufferSurface_);
+            pbufferSurface_ = EGL_NO_SURFACE;
+        }
         if (eglContext_ != EGL_NO_CONTEXT) {
             eglDestroyContext(display_, eglContext_);
             eglContext_ = EGL_NO_CONTEXT;
         }
         eglTerminate(display_);
         display_ = EGL_NO_DISPLAY;
+        // Release this thread's EGL resources so a later session in
+        // the same process starts from a clean EGL state.
+        eglReleaseThread();
     }
+    eglConfig_ = nullptr;
+    surfaceAttached_.store(false, std::memory_order_release);
     if (window_) {
         ANativeWindow_release(window_);
         window_ = nullptr;
@@ -901,7 +1207,10 @@ void LibretroHost::mixAudio(std::int16_t* destination, int32_t frames) {
         std::memset(
             destination + copied * 2, 0,
             (wanted - copied) * 2 * sizeof(std::int16_t));
-        audioUnderrunFrames_.fetch_add(wanted - copied, std::memory_order_relaxed);
+        if (!paused_.load(std::memory_order_relaxed) &&
+            surfaceAttached_.load(std::memory_order_relaxed)) {
+            audioUnderrunFrames_.fetch_add(wanted - copied, std::memory_order_relaxed);
+        }
     }
     audioRead_.store(read, std::memory_order_release);
 }
@@ -979,12 +1288,20 @@ void LibretroHost::registerOptions(const retro_variable* variables) {
     options_["ppsspp_frameskip"] = "disabled";
     options_["ppsspp_auto_frameskip"] = "disabled";
     options_["ppsspp_cropto16x9"] = "disabled";
+    // CWCheat engine on: the app drives it through retro_cheat_set.
+    // Without this the core option default ("disabled") would silently
+    // ignore every cheat, and toggling it live is not a proven PPSSPP
+    // libretro path, so it stays on; with no enabled cheats the engine
+    // only walks an empty/disabled list once per frame.
+    options_["ppsspp_cheats"] = "enabled";
     // PPSSPP 2.0 removed the ppsspp_lazy_texture_caching and
     // ppsspp_gpu_hardware_transform libretro options; do not set them.
 }
 
 void LibretroHost::updateCoreOptions(
-    const std::unordered_map<std::string, std::string>& options) {
+    const std::unordered_map<std::string, std::string>& options,
+    std::uint64_t generation) {
+    if (!isCurrentSession(generation)) return;
     // Options that only make sense at startup (the host framebuffer is
     // sized by the internal resolution) or that are safety-critical are
     // never applied live; the UI tells the user they need a restart.
@@ -993,7 +1310,7 @@ void LibretroHost::updateCoreOptions(
         "ppsspp_software_rendering", "ppsspp_frameskip",
         "ppsspp_auto_frameskip", "ppsspp_cropto16x9",
         "ppsspp_inflight_frames", "ppsspp_cache_iso", "ppsspp_fast_memory",
-        "ppsspp_io_timing_method",
+        "ppsspp_io_timing_method", "ppsspp_cheats",
     };
     bool changed = false;
     {
@@ -1047,9 +1364,15 @@ std::string LibretroHost::perfStats() {
 
 const char* LibretroHost::optionValue(const char* key) {
     if (!key) return nullptr;
+    // Copy under the lock into thread-local storage: returning the map
+    // value's c_str() would dangle as soon as updateCoreOptions (UI
+    // thread) assigns a new value while the core reads the pointer.
+    thread_local std::string valueCopy;
     std::lock_guard<std::mutex> lock(optionMutex_);
     auto found = options_.find(key);
-    return found == options_.end() ? nullptr : found->second.c_str();
+    if (found == options_.end()) return nullptr;
+    valueCopy = found->second;
+    return valueCopy.c_str();
 }
 
 bool LibretroHost::environment(unsigned cmd, void* data) {
@@ -1193,9 +1516,11 @@ void LibretroHost::run() {
     bool gameLoaded = false;
     try {
         if (!initEgl()) {
+            logLifecycle("initEgl", sessionGeneration_.load(std::memory_order_acquire), false);
             markStartup(false, lastMessage());
             goto cleanup;
         }
+        logLifecycle("initEgl", sessionGeneration_.load(std::memory_order_acquire), true);
         if (!initPresenter()) {
             markStartup(false, lastMessage());
             goto cleanup;
@@ -1231,9 +1556,11 @@ void LibretroHost::run() {
             gameInfo.size = 0;
             gameInfo.meta = nullptr;
             if (!api_.loadGame(&gameInfo)) {
+                logLifecycle("loadGame", sessionGeneration_.load(std::memory_order_acquire), false);
                 markStartup(false, "PPSSPP recusou a imagem. Confira se ISO/CSO/PBP está íntegro.");
                 goto cleanup;
             }
+            logLifecycle("loadGame", sessionGeneration_.load(std::memory_order_acquire), true);
             gameLoaded = true;
             gameLoaded_.store(true, std::memory_order_release);
         }
@@ -1262,8 +1589,14 @@ void LibretroHost::run() {
             auto previousFrameStart = nextFrame;
             bool havePreviousFrame = false;
             while (!stopRequested_.load(std::memory_order_acquire)) {
+                processSurfaceRequests();
                 processStateRequests();
-                if (paused_.load(std::memory_order_acquire)) {
+                processCheatRequests();
+                // Detached (file picker/minimized) behaves like paused:
+                // the game does not advance invisibly and no frame is
+                // presented to a dead surface. The session stays alive.
+                if (paused_.load(std::memory_order_acquire) ||
+                    !surfaceAttached_.load(std::memory_order_acquire)) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(8));
                     nextFrame = std::chrono::steady_clock::now();
                     havePreviousFrame = false;
@@ -1275,12 +1608,25 @@ void LibretroHost::run() {
                     static_cast<GLsizei>(framebufferHeight_));
                 api_.run();
                 if (stopRequested_.load(std::memory_order_acquire)) break;
-                if (display_ != EGL_NO_DISPLAY && eglSurface_ != EGL_NO_SURFACE) {
+                // A detach may have been queued while retro_run ran;
+                // honour it before presenting to the dying surface.
+                processSurfaceRequests();
+                if (surfaceAttached_.load(std::memory_order_acquire) &&
+                    display_ != EGL_NO_DISPLAY && eglSurface_ != EGL_NO_SURFACE) {
                     presentFrame();
                     if (eglSwapBuffers(display_, eglSurface_) != EGL_TRUE) {
-                        setMessage("A superfície gráfica do PSP foi perdida.");
-                        break;
+                        // Surface lost under us (picker/minimize race):
+                        // detach and wait for reattach instead of killing
+                        // the session and forcing a game reload.
+                        detachSurface(sessionGeneration_.load(
+                            std::memory_order_acquire));
+                        processSurfaceRequests();
+                        havePreviousFrame = false;
+                        continue;
                     }
+                } else {
+                    havePreviousFrame = false;
+                    continue;
                 }
                 {
                     // Perf meter: real presented frames and the work time
@@ -1292,13 +1638,20 @@ void LibretroHost::run() {
                             workEnd - frameStart).count());
                     perfFrames_.fetch_add(1, std::memory_order_relaxed);
                     perfWorkUs_.fetch_add(workUs, std::memory_order_relaxed);
-                    std::uint64_t worst =
-                        perfWorstUs_.load(std::memory_order_relaxed);
-                    while (workUs > worst &&
-                           !perfWorstUs_.compare_exchange_weak(
-                               worst, workUs, std::memory_order_relaxed)) {
+                    // First frame after start/attach/resume carries
+                    // one-off costs; it must not become the "worst"
+                    // frame or a phantom drop.
+                    const bool skipWorst =
+                        perfSkipWorst_.exchange(false, std::memory_order_relaxed);
+                    if (!skipWorst) {
+                        std::uint64_t worst =
+                            perfWorstUs_.load(std::memory_order_relaxed);
+                        while (workUs > worst &&
+                               !perfWorstUs_.compare_exchange_weak(
+                                   worst, workUs, std::memory_order_relaxed)) {
+                        }
                     }
-                    if (havePreviousFrame) {
+                    if (havePreviousFrame && !skipWorst) {
                         const double intervalMs =
                             std::chrono::duration<double, std::milli>(
                                 frameStart - previousFrameStart).count();
@@ -1333,6 +1686,7 @@ void LibretroHost::run() {
     }
 
 cleanup:
+    logLifecycle("stop", sessionGeneration_.load(std::memory_order_acquire), true);
     gameLoaded_.store(false, std::memory_order_release);
     running_.store(false, std::memory_order_release);
     stateCondition_.notify_all();
