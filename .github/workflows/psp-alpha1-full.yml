@@ -148,12 +148,16 @@ jobs:
 
           AAPT="$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt"
           APKSIGNER="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
-          EXPECTED=c108aa2adbf86bd80c783aaab76b04fc9153ba3bc4428a558f6b9d936bd8bc68
+          # Base APK (v0.11.5-ps2-alpha6) predates the DEV key rotation and is
+          # signed with the OLD certificate; only the rebuilt APK below must
+          # match the new fingerprint.
+          EXPECTED=9490d1ad4666312d6dd9e5b2a20699583919ae80a5536882bcd3f9accc793547
           "$AAPT" dump badging "$BASE_APK" | tee "$BASE_DIR/base-badging.txt"
           grep -q "package: name='com.omnicore.emulator' versionCode='45' versionName='0.11.5'" "$BASE_DIR/base-badging.txt"
           "$APKSIGNER" verify --print-certs "$BASE_APK" > "$BASE_DIR/base-cert.txt"
           ACTUAL="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$BASE_DIR/base-cert.txt" | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          test "$ACTUAL" = "$EXPECTED"
+          echo "Base APK signer SHA-256: $ACTUAL (expected pre-rotation: $EXPECTED)"
+          test "$ACTUAL" = "$EXPECTED" || { echo "ERROR: base APK signer mismatch" >&2; exit 1; }
 
           unzip -q "$BASE_APK" \
             'lib/arm64-v8a/libpcsx_rearmed_libretro.so' \
@@ -256,7 +260,8 @@ jobs:
           grep -q "package: name='com.omnicore.emulator' versionCode='$VCODE' versionName='$VNAME'" build/psp/apk-badging.txt
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee build/psp/apk-cert.txt
           ACTUAL="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' build/psp/apk-cert.txt | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          test "$ACTUAL" = "$EXPECTED"
+          echo "Rebuilt APK signer SHA-256: $ACTUAL (expected new DEV key: $EXPECTED)"
+          test "$ACTUAL" = "$EXPECTED" || { echo "ERROR: rebuilt APK signer mismatch" >&2; exit 1; }
 
           CHECK=build/psp/apk-unpack
           rm -rf "$CHECK" && mkdir -p "$CHECK"
