@@ -199,3 +199,5 @@ are also a full page. The theme is Material 3 Expressive on a
 pure-black AMOLED base with one accent color per system. Saved
 settings keys are unchanged, so existing choices carry over. Dead
 pre-V4 UIs were removed. CI/device validation pending.
+Dead pre-V4 UIs (`OmniCoreApp.kt`, `OmniCoreV3App.kt`) were removed in
+the same change; the V4 hub is the only shell.
