@@ -59,7 +59,7 @@ fun AchievementsScreen() {
     ) {
         item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xD91A1830)),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF101018)),
                 shape = RoundedCornerShape(24.dp)
             ) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -76,7 +76,7 @@ fun AchievementsScreen() {
                     if (current != null) {
                         Box(
                             Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp))
-                                .background(Color(0xFF292A43))
+                                .background(Color(0xFF242433))
                         ) {
                             val fraction = if (current.maxPoints <= 0) 0f else current.points.toFloat() / current.maxPoints
                             Box(
@@ -119,7 +119,7 @@ fun AchievementsScreen() {
                 }
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = if (unlocked) Color(0xE51B1A31) else Color(0xB8121320)
+                        containerColor = if (unlocked) Color(0xFF14141F) else Color(0xFF0B0B12)
                     ),
                     shape = RoundedCornerShape(20.dp)
                 ) {
@@ -165,7 +165,7 @@ fun AchievementsScreen() {
                             )
                             Box(
                                 Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(99.dp))
-                                    .background(Color(0xFF2B2D40))
+                                    .background(Color(0xFF242433))
                             ) {
                                 Box(
                                     Modifier.fillMaxWidth(entry.fraction.coerceIn(0f, 1f)).height(5.dp)

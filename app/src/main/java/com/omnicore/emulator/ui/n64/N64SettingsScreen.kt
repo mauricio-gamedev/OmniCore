@@ -5,16 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,9 +25,15 @@ import com.omnicore.emulator.core.n64.N64NativeBridge
 import com.omnicore.emulator.settings.N64InputSettings
 import com.omnicore.emulator.settings.N64PerformanceProfile
 import com.omnicore.emulator.settings.N64Settings
+import com.omnicore.emulator.model.ConsoleSystem
+import com.omnicore.emulator.ui.components.SectionNote
+import com.omnicore.emulator.ui.components.SettingsPage
+import com.omnicore.emulator.ui.components.SettingsSection
+import com.omnicore.emulator.ui.components.ToggleRow
+import com.omnicore.emulator.ui.theme.systemAccent
 
 @Composable
-fun N64SettingsDialog(onDismiss: () -> Unit) {
+fun N64SettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val device = remember { N64PerformanceProfile.detect(context) }
     var config by remember { mutableStateOf(N64Settings.resolve(context)) }
@@ -47,17 +49,16 @@ fun N64SettingsDialog(onDismiss: () -> Unit) {
         input = N64InputSettings.resolve(context)
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text("Nintendo 64", fontWeight = FontWeight.Black)
-                Text("Mupen64Plus-Next • configuração isolada", style = MaterialTheme.typography.labelMedium)
-            }
-        },
-        text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val accent = systemAccent(ConsoleSystem.NINTENDO_64)
+    SettingsPage(
+        title = "Nintendo 64",
+        subtitle = "Mupen64Plus-Next • configuração isolada",
+        accent = accent,
+        badge = "N64",
+        onBack = onBack
+    ) {
                 item {
+                    SettingsSection("Extras · Aparelho", accent) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -69,9 +70,10 @@ fun N64SettingsDialog(onDismiss: () -> Unit) {
                         }
                         AssistChip(onClick = {}, label = { Text(if (N64NativeBridge.hasCore()) "CORE OK" else "CORE PENDENTE") })
                     }
+                    }
                 }
                 item {
-                    Text("Preset N64", fontWeight = FontWeight.Bold)
+                    SettingsSection("Preset", accent) {
                     Text(config.preset.subtitle, style = MaterialTheme.typography.bodySmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(N64Settings.Preset.entries.filter { it != N64Settings.Preset.CUSTOM }) { preset ->
@@ -82,9 +84,10 @@ fun N64SettingsDialog(onDismiss: () -> Unit) {
                             )
                         }
                     }
+                    }
                 }
                 item {
-                    Text("CPU", fontWeight = FontWeight.Bold)
+                    SettingsSection("Sistema · CPU", accent) {
                     Text("Dynarec é o caminho recomendado para gameplay. Cached Interpreter fica disponível para diagnóstico/compatibilidade.", style = MaterialTheme.typography.bodySmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(N64Settings.CpuMode.entries) { mode ->
@@ -95,9 +98,10 @@ fun N64SettingsDialog(onDismiss: () -> Unit) {
                             )
                         }
                     }
+                    }
                 }
                 item {
-                    Text("Resolução interna", fontWeight = FontWeight.Bold)
+                    SettingsSection("Gráficos · Resolução interna", accent) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(N64Settings.InternalResolution.entries) { mode ->
                             FilterChip(
@@ -110,9 +114,10 @@ fun N64SettingsDialog(onDismiss: () -> Unit) {
                     if (device.tier == N64PerformanceProfile.Tier.LOW) {
                         Text("Hardware limitado permanece em resolução nativa para proteger FPS e áudio.", style = MaterialTheme.typography.bodySmall)
                     }
+                    }
                 }
                 item {
-                    Text("Formato da imagem", fontWeight = FontWeight.Bold)
+                    SettingsSection("Gráficos · Formato da imagem", accent) {
                     Text("Formato da imagem é independente do preset de desempenho. Widescreen ajustado usa o hack do próprio GLideN64.", style = MaterialTheme.typography.bodySmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(N64Settings.AspectRatio.entries) { mode ->
@@ -123,9 +128,11 @@ fun N64SettingsDialog(onDismiss: () -> Unit) {
                             )
                         }
                     }
+                    }
                 }
                 item {
-                    N64Toggle(
+                    SettingsSection("Gráficos · Compatibilidade", accent) {
+                    ToggleRow(
                         title = "Framebuffer emulation",
                         subtitle = if (config.aspectRatio.wide) {
                             "Protegido no widescreen para evitar menus/efeitos quebrados e manter o aspect ratio."
@@ -133,16 +140,18 @@ fun N64SettingsDialog(onDismiss: () -> Unit) {
                             "Compatibilidade de efeitos e menus. Desligar é uma troca explícita por desempenho."
                         },
                         checked = config.framebufferEmulation,
-                        enabled = !config.aspectRatio.wide
+                        enabled = !config.aspectRatio.wide,
+                        accent = accent
                     ) { saveCore(config.copy(framebufferEmulation = it)) }
                     Text(
                         "RSP HLE, Expansion Pak automático e renderer GL single-thread permanecem protegidos nesta fase para evitar regressões de compatibilidade.",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 6.dp)
                     )
+                    }
                 }
                 item {
-                    Text("Controle N64", fontWeight = FontWeight.Bold)
+                    SettingsSection("Controles touch", accent) {
                     Text("A/B, Z, L/R, Start, analógico, D-pad e quatro C-buttons com multitouch independente.", style = MaterialTheme.typography.bodySmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(N64InputSettings.CButtonMode.entries) { mode ->
@@ -167,9 +176,10 @@ fun N64SettingsDialog(onDismiss: () -> Unit) {
                             )
                         }
                     }
+                    }
                 }
                 item {
-                    Text("Overlay touch", fontWeight = FontWeight.Bold)
+                    SettingsSection("Controles touch · Overlay", accent) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(N64InputSettings.OverlayPreset.entries) { preset ->
                             FilterChip(
@@ -201,23 +211,27 @@ fun N64SettingsDialog(onDismiss: () -> Unit) {
                             label = { Text("Tamanho +") }
                         )
                     }
-                    N64Toggle(
+                    ToggleRow(
                         title = "Fade automático",
                         subtitle = "Diminui a presença dos controles quando você não está tocando.",
-                        checked = input.dynamicOpacity
+                        checked = input.dynamicOpacity,
+                        accent = accent
                     ) { saveInput(input.copy(dynamicOpacity = it)) }
-                    N64Toggle(
+                    ToggleRow(
                         title = "Mostrar D-pad",
                         subtitle = "Pode ser ocultado; o Smart Analog continua cobrindo jogos digitais conhecidos automaticamente.",
-                        checked = input.showDpad
+                        checked = input.showDpad,
+                        accent = accent
                     ) { saveInput(input.copy(showDpad = it)) }
+                    }
                 }
                 item {
-                    Text("Analógico", fontWeight = FontWeight.Bold)
-                    N64Toggle(
+                    SettingsSection("Analógico", accent) {
+                    ToggleRow(
                         title = "Precisão radial",
                         subtitle = "Aplica deadzone uma única vez no host, preserva direção e amplia controle fino perto do centro sem reduzir alcance máximo.",
-                        checked = input.precisionAnalog
+                        checked = input.precisionAnalog,
+                        accent = accent
                     ) { saveInput(input.copy(precisionAnalog = it)) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         AssistChip(
@@ -241,9 +255,10 @@ fun N64SettingsDialog(onDismiss: () -> Unit) {
                             label = { Text("Sens. +") }
                         )
                     }
+                    }
                 }
                 item {
-                    Text("Controller Pak", fontWeight = FontWeight.Bold)
+                    SettingsSection("Extras · Controller Pak", accent) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(N64InputSettings.PakMode.entries) { mode ->
                             FilterChip(
@@ -253,36 +268,20 @@ fun N64SettingsDialog(onDismiss: () -> Unit) {
                             )
                         }
                     }
-                    N64Toggle(
+                    ToggleRow(
                         title = "Resposta tátil",
                         subtitle = "Vibração curta ao tocar nos controles virtuais.",
-                        checked = input.haptics
+                        checked = input.haptics,
+                        accent = accent
                     ) { saveInput(input.copy(haptics = it)) }
+                    }
                 }
                 item {
-                    Text(
+                    SettingsSection("Extras", accent) {
+                    SectionNote(
                         "Essas opções pertencem somente ao Nintendo 64. Nenhuma configuração do PlayStation é alterada aqui.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 4.dp)
                     )
+                    }
                 }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } }
-    )
-}
-
-@Composable
-private fun N64Toggle(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.Bold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall)
-        }
-        Switch(checked = checked, enabled = enabled, onCheckedChange = onChange)
     }
 }

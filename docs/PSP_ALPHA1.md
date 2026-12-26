@@ -1,4 +1,4 @@
-# OmniCore PSP Alpha 9 — settings and cheats outside the game
+# OmniCore Alpha 10 — navigation, full-page settings and AMOLED theme
 
 ## Status
 
@@ -186,3 +186,19 @@ emulator UI, matching PS1/PS2/N64:
 - The in-game menu is now session-only: pause/continue, save/load
   state, edit control layout (moves out in a later phase),
   show/hide controls, show/hide status, perf meter, exit.
+
+## Alpha 10: navigation and theme
+
+Device feedback on Alpha 9 confirmed settings/cheats outside the game.
+Alpha 10 keeps that behavior and reorganizes the hub: Biblioteca,
+Sistemas, Conquistas and Ajustes are separate destinations; every core
+(PS1, N64, PS2, PSP) opens its settings as a full page with the same
+section order (Preset, Gráficos, Sistema/Áudio, Controles touch,
+Analógico, Extras) instead of a squeezed dialog; per-game PSP cheats
+are also a full page. The theme is Material 3 Expressive on a
+pure-black AMOLED base with one accent color per system. Saved
+settings keys are unchanged, so existing choices carry over. Dead
+pre-V4 UIs were removed. CI/device validation pending.
+Dead pre-V4 UIs (`OmniCoreApp.kt`, `OmniCoreV3App.kt`) were removed in
+the same change; the V4 hub is the only shell.
+CI fix: shared-component accent argument on two settings rows.

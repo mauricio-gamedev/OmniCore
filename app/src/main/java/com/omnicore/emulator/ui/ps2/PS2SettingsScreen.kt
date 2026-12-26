@@ -9,16 +9,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,13 +29,19 @@ import com.omnicore.emulator.performance.PS2SmartPerf
 import com.omnicore.emulator.settings.PS2BiosManager
 import com.omnicore.emulator.settings.PS2InputSettings
 import com.omnicore.emulator.settings.PS2Settings
+import com.omnicore.emulator.model.ConsoleSystem
+import com.omnicore.emulator.ui.components.SectionNote
+import com.omnicore.emulator.ui.components.SettingsPage
+import com.omnicore.emulator.ui.components.SettingsSection
+import com.omnicore.emulator.ui.components.ToggleRow
+import com.omnicore.emulator.ui.theme.systemAccent
 
 /**
  * Lightweight PS2 settings surface. The PCSX2 emucore itself is loaded only by
  * the isolated :ps2 process when a game starts.
  */
 @Composable
-fun PS2SettingsDialog(onDismiss: () -> Unit) {
+fun PS2SettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val envelope = remember { PS2SmartPerf.envelope(context) }
     val hasVulkan = remember {
@@ -68,17 +70,16 @@ fun PS2SettingsDialog(onDismiss: () -> Unit) {
         input = PS2InputSettings.resolve(context)
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text("PlayStation 2", fontWeight = FontWeight.Black)
-                Text("PCSX2 / ARMSX2 • runtime isolado :ps2", style = MaterialTheme.typography.labelMedium)
-            }
-        },
-        text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val accent = systemAccent(ConsoleSystem.PLAYSTATION_2)
+    SettingsPage(
+        title = "PlayStation 2",
+        subtitle = "PCSX2 / ARMSX2 • runtime isolado :ps2",
+        accent = accent,
+        badge = "PS2",
+        onBack = onBack
+    ) {
                 item {
+                    SettingsSection("Extras · Perfil do aparelho", accent) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -93,10 +94,11 @@ fun PS2SettingsDialog(onDismiss: () -> Unit) {
                         }
                         AssistChip(onClick = {}, label = { Text(if (hasVulkan) "VULKAN HW" else "OPENGL") })
                     }
+                    }
                 }
 
                 item {
-                    Text("Preset PS2", fontWeight = FontWeight.Bold)
+                    SettingsSection("Preset", accent) {
                     Text(config.preset.subtitle, style = MaterialTheme.typography.bodySmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(PS2Settings.Preset.entries.filter { it != PS2Settings.Preset.CUSTOM }) { preset ->
@@ -115,10 +117,11 @@ fun PS2SettingsDialog(onDismiss: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 5.dp)
                     )
+                    }
                 }
 
                 item {
-                    Text("Renderer", fontWeight = FontWeight.Bold)
+                    SettingsSection("Gráficos · Renderer", accent) {
                     Text(
                         "Automático delega a escolha ao próprio PCSX2. OmniCore não força Vulkan/OpenGL por telemetria e não grava mudanças para o próximo boot.",
                         style = MaterialTheme.typography.bodySmall
@@ -133,10 +136,11 @@ fun PS2SettingsDialog(onDismiss: () -> Unit) {
                             )
                         }
                     }
+                    }
                 }
 
                 item {
-                    Text("Resolução interna", fontWeight = FontWeight.Bold)
+                    SettingsSection("Gráficos · Resolução interna", accent) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(PS2Settings.InternalResolution.entries) { resolution ->
                             FilterChip(
@@ -150,10 +154,11 @@ fun PS2SettingsDialog(onDismiss: () -> Unit) {
                         "1× continua sendo o baseline. 2×/4× só entram por escolha explícita e não são reduzidos automaticamente para esconder gargalo.",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    }
                 }
 
                 item {
-                    Text("BIOS PS2 do usuário", fontWeight = FontWeight.Bold)
+                    SettingsSection("Sistema · BIOS do usuário", accent) {
                     Text(
                         "O PCSX2 exige uma BIOS real fornecida por você. OmniCore valida ROMDIR/RESET/ROMVER, guarda somente sua referência e copia o dump para o armazenamento privado do processo PS2 na hora do boot.",
                         style = MaterialTheme.typography.bodySmall
@@ -191,10 +196,11 @@ fun PS2SettingsDialog(onDismiss: () -> Unit) {
                             modifier = Modifier.padding(top = 5.dp)
                         )
                     }
+                    }
                 }
 
                 item {
-                    Text("Inicialização", fontWeight = FontWeight.Bold)
+                    SettingsSection("Sistema · Inicialização", accent) {
                     Text(
                         "BIOS clássica executa o firmware real selecionado antes do disco (Fast Boot OFF). Direta pula a sequência da BIOS e entra no jogo pelo Fast Boot do PCSX2.",
                         style = MaterialTheme.typography.bodySmall
@@ -212,23 +218,26 @@ fun PS2SettingsDialog(onDismiss: () -> Unit) {
                             )
                         }
                     }
+                    }
                 }
 
                 item {
-                    Text("Pacing", fontWeight = FontWeight.Bold)
-                    PS2Toggle(
+                    SettingsSection("Sistema · Pacing", accent) {
+                    ToggleRow(
                         title = "Limitar FPS ao ritmo do PS2",
                         subtitle = "Controle manual do limiter do PCSX2. O modo Inteligente não liga/desliga este ajuste automaticamente.",
-                        checked = config.frameLimit
+                        checked = config.frameLimit,
+                        accent = accent
                     ) { saveCore(config.copy(frameLimit = it)) }
                     Text(
                         "Primeiro baseline PCSX2: afinidade explícita e ADPF ficam desligados até termos medição física no aparelho.",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    }
                 }
 
                 item {
-                    Text("DualShock 2 touch", fontWeight = FontWeight.Bold)
+                    SettingsSection("Controles touch", accent) {
                     Text(
                         "Dois analógicos, D-pad, □ △ ○ ✕, L1/L2/R1/R2, L3/R3, Start e Select com multitouch independente.",
                         style = MaterialTheme.typography.bodySmall
@@ -264,29 +273,31 @@ fun PS2SettingsDialog(onDismiss: () -> Unit) {
                             label = { Text("Tamanho +") }
                         )
                     }
-                    PS2Toggle("Fade automático", "Reduz o overlay quando ele está ocioso.", input.dynamicOpacity) {
+                    ToggleRow("Fade automático", "Reduz o overlay quando ele está ocioso.", input.dynamicOpacity, accent) {
                         saveInput(input.copy(dynamicOpacity = it))
                     }
-                    PS2Toggle("Mostrar D-pad", "Oculta apenas as setas virtuais.", input.showDpad) {
+                    ToggleRow("Mostrar D-pad", "Oculta apenas as setas virtuais.", input.showDpad, accent) {
                         saveInput(input.copy(showDpad = it))
                     }
-                    PS2Toggle("Mostrar analógico direito", "Mantém o stick direito disponível no touch.", input.showRightStick) {
+                    ToggleRow("Mostrar analógico direito", "Mantém o stick direito disponível no touch.", input.showRightStick, accent) {
                         saveInput(input.copy(showRightStick = it))
                     }
-                    PS2Toggle("Mostrar L3/R3", "Exibe os cliques dos dois analógicos como botões separados.", input.showL3R3) {
+                    ToggleRow("Mostrar L3/R3", "Exibe os cliques dos dois analógicos como botões separados.", input.showL3R3, accent) {
                         saveInput(input.copy(showL3R3 = it))
                     }
-                    PS2Toggle("Resposta tátil", "Vibração curta ao capturar um controle virtual.", input.haptics) {
+                    ToggleRow("Resposta tátil", "Vibração curta ao capturar um controle virtual.", input.haptics, accent) {
                         saveInput(input.copy(haptics = it))
+                    }
                     }
                 }
 
                 item {
-                    Text("Analógicos", fontWeight = FontWeight.Bold)
-                    PS2Toggle(
+                    SettingsSection("Analógico", accent) {
+                    ToggleRow(
                         "Precisão radial",
                         "Deadzone radial com controle fino no centro e 100% de alcance na borda.",
-                        input.precisionAnalog
+                        input.precisionAnalog,
+                        accent = accent
                     ) { saveInput(input.copy(precisionAnalog = it)) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         AssistChip(
@@ -310,38 +321,15 @@ fun PS2SettingsDialog(onDismiss: () -> Unit) {
                             label = { Text("Sens. +") }
                         )
                     }
+                    }
                 }
 
                 item {
-                    Text(
+                    SettingsSection("Extras", accent) {
+                    SectionNote(
                         "Esses ajustes pertencem somente ao PS2. O emucore PCSX2 é carregado apenas no processo :ps2; abrir esta tela não toca nos runtimes PS1/N64.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 4.dp)
                     )
+                    }
                 }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } }
-    )
-}
-
-@Composable
-private fun PS2Toggle(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    enabled: Boolean = true,
-    onChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.Bold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall)
-        }
-        Switch(checked = checked, enabled = enabled, onCheckedChange = onChange)
     }
 }

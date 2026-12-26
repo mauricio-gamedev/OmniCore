@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,13 +26,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.omnicore.emulator.core.psp.PSPCheats
 import com.omnicore.emulator.core.psp.PSPContentDetector
 import com.omnicore.emulator.core.psp.PSPRomPreparer
 import com.omnicore.emulator.model.GameEntry
+import com.omnicore.emulator.model.ConsoleSystem
 import com.omnicore.emulator.storage.PSPStorage
+import com.omnicore.emulator.ui.components.SettingsPage
+import com.omnicore.emulator.ui.theme.systemAccent
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -48,7 +49,7 @@ import kotlinx.coroutines.withContext
  * toggles here take effect the next time the game opens.
  */
 @Composable
-fun PSPCheatsDialog(game: GameEntry, onDismiss: () -> Unit) {
+fun PSPCheatsScreen(game: GameEntry, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(true) }
@@ -141,25 +142,22 @@ fun PSPCheatsDialog(game: GameEntry, onDismiss: () -> Unit) {
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text("Cheats (CWCheat)", fontWeight = FontWeight.Black)
+    SettingsPage(
+        title = "Cheats (CWCheat)",
+        subtitle = game.title,
+        accent = systemAccent(ConsoleSystem.PSP),
+        badge = "PSP",
+        onBack = onBack
+    ) {
+        when {
+            loading -> item {
                 Text(
-                    game.title,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1
-                )
-            }
-        },
-        text = {
-            when {
-                loading -> Text(
                     "Lendo o ID do jogo no conteúdo… " +
                         "Na primeira vez isso pode preparar o cache do jogo e demorar um pouco."
                 )
-                discId == null -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            }
+                discId == null -> item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         "Não consegui ler o ID deste jogo no conteúdo. " +
                             "Informe o ID exato (com a região certa) para usar cheats."
@@ -197,7 +195,8 @@ fun PSPCheatsDialog(game: GameEntry, onDismiss: () -> Unit) {
                     ) { Text("Salvar ID") }
                     message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
-                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            }
+            else -> {
                     item {
                         Text(
                             buildString {
@@ -261,11 +260,7 @@ fun PSPCheatsDialog(game: GameEntry, onDismiss: () -> Unit) {
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Fechar") }
         }
-    )
 
     pendingRemoval?.let { index ->
         val cheat = cheats.getOrNull(index)

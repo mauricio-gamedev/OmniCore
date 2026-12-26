@@ -30,6 +30,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -38,7 +39,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,14 +58,24 @@ import com.omnicore.emulator.core.CoreState
 import com.omnicore.emulator.library.LibraryImportEngine
 import com.omnicore.emulator.model.ConsoleSystem
 import com.omnicore.emulator.model.GameEntry
-import com.omnicore.emulator.settings.Ps1Settings
 import com.omnicore.emulator.storage.GameLibraryStore
-import com.omnicore.emulator.storage.Ps1Files
 import com.omnicore.emulator.ui.achievements.AchievementsScreen
-import com.omnicore.emulator.ui.n64.N64SettingsDialog
-import com.omnicore.emulator.ui.ps2.PS2SettingsDialog
-import com.omnicore.emulator.ui.psp.PSPCheatsDialog
-import com.omnicore.emulator.ui.psp.PSPSettingsDialog
+import com.omnicore.emulator.ui.components.SectionNote
+import com.omnicore.emulator.ui.components.SettingsSection
+import com.omnicore.emulator.ui.n64.N64SettingsScreen
+import com.omnicore.emulator.ui.ps1.PS1SettingsScreen
+import com.omnicore.emulator.ui.ps2.PS2SettingsScreen
+import com.omnicore.emulator.ui.psp.PSPCheatsScreen
+import com.omnicore.emulator.ui.psp.PSPSettingsScreen
+import com.omnicore.emulator.ui.theme.OmniAccent
+import com.omnicore.emulator.ui.theme.OmniAccent2
+import com.omnicore.emulator.ui.theme.OmniBlack
+import com.omnicore.emulator.ui.theme.OmniGold
+import com.omnicore.emulator.ui.theme.OmniSurface
+import com.omnicore.emulator.ui.theme.OmniSurfaceHigh
+import com.omnicore.emulator.ui.theme.OmniTextFaint
+import com.omnicore.emulator.ui.theme.OmniTextSoft
+import com.omnicore.emulator.ui.theme.systemAccent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,17 +83,9 @@ import kotlinx.coroutines.withContext
 private enum class OmniHubScreen { LIBRARY, SYSTEMS, ACHIEVEMENTS, SETTINGS }
 private enum class OmniSort { RECENT, TITLE, SIZE }
 
-// Lean Hub uses opaque, single-pass surfaces. Alpha 5 feedback showed that
-// stacked gradients/translucent cards were too expensive during scroll on
-// lower-end Android GPUs even after the animated starfield was removed.
-private val OmniBg = Color(0xFF070914)
-private val OmniPanel = Color(0xFF171A2E)
-private val OmniPanelStrong = Color(0xFF1C1C35)
-private val OmniTextSoft = Color(0xFFB2B7CE)
-private val OmniAccent = Color(0xFFA58BFF)
-private val OmniAccent2 = Color(0xFF74DFFF)
-private val OmniBadge = Color(0xFF293253)
-private val OmniHeroPanel = Color(0xFF15253A)
+// Alpha 10: Material 3 Expressive on pure-black AMOLED. Surfaces stay
+// opaque and single-pass; expression comes from shape, type and the
+// per-system accents in ui/theme.
 
 /** System-neutral OmniCore shell. Console-specific state remains isolated. */
 @Composable
@@ -99,20 +101,15 @@ fun OmniCoreV4App() {
     var importDialog by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    var biosCount by remember { mutableIntStateOf(0) }
-    var showN64Settings by remember { mutableStateOf(false) }
-    var showPS2Settings by remember { mutableStateOf(false) }
-    var showPSPSettings by remember { mutableStateOf(false) }
+    var settingsTarget by remember { mutableStateOf<ConsoleSystem?>(null) }
     var cheatGame by remember { mutableStateOf<GameEntry?>(null) }
 
     LaunchedEffect(Unit) {
-        val startup = withContext(Dispatchers.IO) {
+        games = withContext(Dispatchers.IO) {
             val loadedGames = store.load()
             runCatching { OmniAchievements.setCounter(context, "library_games", loadedGames.size) }
-            loadedGames to Ps1Files.biosFiles(context).size
+            loadedGames
         }
-        games = startup.first
-        biosCount = startup.second
     }
 
     fun saveSnapshot(next: List<GameEntry>) {
@@ -186,22 +183,24 @@ fun OmniCoreV4App() {
         }
     }
 
-    val biosPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { Ps1Files.importBios(context, uri) }
-            result.onSuccess {
-                biosCount = withContext(Dispatchers.IO) { Ps1Files.biosFiles(context).size }
-                message = "BIOS PS1 importada: ${it.name}"
-            }.onFailure {
-                message = it.message ?: "Não consegui importar essa BIOS."
-            }
-        }
-    }
 
-    Box(Modifier.fillMaxSize().background(OmniBg)) {
+    val cheatTarget = cheatGame
+    val settingsSystem = settingsTarget
+    when {
+        cheatTarget != null -> PSPCheatsScreen(
+            game = cheatTarget,
+            onBack = { cheatGame = null }
+        )
+        settingsSystem != null -> when (settingsSystem) {
+            ConsoleSystem.PLAYSTATION_1 -> PS1SettingsScreen(onBack = { settingsTarget = null })
+            ConsoleSystem.NINTENDO_64 -> N64SettingsScreen(onBack = { settingsTarget = null })
+            ConsoleSystem.PLAYSTATION_2 -> PS2SettingsScreen(onBack = { settingsTarget = null })
+            ConsoleSystem.PSP -> PSPSettingsScreen(onBack = { settingsTarget = null })
+            else -> settingsTarget = null
+        }
+        else -> Box(Modifier.fillMaxSize().background(OmniBlack)) {
         Scaffold(
-            containerColor = OmniBg,
+            containerColor = OmniBlack,
             topBar = {
                 OmniTopBar(
                     gameCount = games.size,
@@ -210,30 +209,34 @@ fun OmniCoreV4App() {
                 )
             },
             bottomBar = {
-                NavigationBar(containerColor = Color(0xFF0C0E15), tonalElevation = 0.dp) {
+                NavigationBar(containerColor = OmniBlack, tonalElevation = 0.dp) {
                     NavigationBarItem(
                         selected = screen == OmniHubScreen.LIBRARY,
                         onClick = { screen = OmniHubScreen.LIBRARY },
                         icon = { Text("▦") },
-                        label = { Text("Biblioteca") }
+                        label = { Text("Biblioteca") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = OmniAccent, selectedTextColor = OmniAccent, indicatorColor = OmniAccent.copy(alpha = 0.20f))
                     )
                     NavigationBarItem(
                         selected = screen == OmniHubScreen.SYSTEMS,
                         onClick = { screen = OmniHubScreen.SYSTEMS },
                         icon = { Text("◉") },
-                        label = { Text("Sistemas") }
+                        label = { Text("Sistemas") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = OmniAccent2, selectedTextColor = OmniAccent2, indicatorColor = OmniAccent2.copy(alpha = 0.20f))
                     )
                     NavigationBarItem(
                         selected = screen == OmniHubScreen.ACHIEVEMENTS,
                         onClick = { screen = OmniHubScreen.ACHIEVEMENTS },
                         icon = { Text("★") },
-                        label = { Text("Conquistas") }
+                        label = { Text("Conquistas") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = OmniGold, selectedTextColor = OmniGold, indicatorColor = OmniGold.copy(alpha = 0.20f))
                     )
                     NavigationBarItem(
                         selected = screen == OmniHubScreen.SETTINGS,
                         onClick = { screen = OmniHubScreen.SETTINGS },
                         icon = { Text("⚙") },
-                        label = { Text("Ajustes") }
+                        label = { Text("Ajustes") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = OmniAccent, selectedTextColor = OmniAccent, indicatorColor = OmniAccent.copy(alpha = 0.20f))
                     )
                 }
             }
@@ -268,27 +271,22 @@ fun OmniCoreV4App() {
                     )
                     OmniHubScreen.SYSTEMS -> OmniSystems(
                         games = games,
-                        onN64Settings = { showN64Settings = true },
-                        onPS2Settings = { showPS2Settings = true },
-                        onPSPSettings = { showPSPSettings = true }
+                        onSettings = { settingsTarget = it }
                     )
                     OmniHubScreen.ACHIEVEMENTS -> AchievementsScreen()
                     OmniHubScreen.SETTINGS -> OmniSettings(
-                        biosCount = biosCount,
-                        onImportBios = { biosPicker.launch(arrayOf("application/octet-stream", "*/*")) },
-                        onN64Settings = { showN64Settings = true },
-                        onPS2Settings = { showPS2Settings = true },
-                        onPSPSettings = { showPSPSettings = true }
+                        onSettings = { settingsTarget = it }
                     )
                 }
             }
+        }
         }
     }
 
     if (importDialog) {
         AlertDialog(
             onDismissRequest = { importDialog = false },
-            containerColor = OmniPanelStrong,
+            containerColor = OmniSurfaceHigh,
             title = { Text("Adicionar jogos", fontWeight = FontWeight.Black) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -335,12 +333,12 @@ fun OmniCoreV4App() {
                             filePicker.launch(arrayOf("*/*"))
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF30364B))
+                        colors = ButtonDefaults.buttonColors(containerColor = OmniSurfaceHigh)
                     ) { Text("Selecionar arquivos") }
                     Text(
                         "N64: Z64/N64/V64/ZIP/GZIP • PS1: CUE/BIN • PS2: ISO validada ou seleção manual • PSP: ISO/CSO/PBP com seleção PSP.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF7F879D)
+                        color = OmniTextFaint
                     )
                 }
             },
@@ -349,17 +347,10 @@ fun OmniCoreV4App() {
         )
     }
 
-    if (showN64Settings) N64SettingsDialog(onDismiss = { showN64Settings = false })
-    if (showPS2Settings) PS2SettingsDialog(onDismiss = { showPS2Settings = false })
-    if (showPSPSettings) PSPSettingsDialog(onDismiss = { showPSPSettings = false })
-    cheatGame?.let { game ->
-        PSPCheatsDialog(game = game, onDismiss = { cheatGame = null })
-    }
-
     message?.let { text ->
         AlertDialog(
             onDismissRequest = { message = null },
-            containerColor = OmniPanelStrong,
+            containerColor = OmniSurfaceHigh,
             title = { Text("OmniCore") },
             text = { Text(text, color = OmniTextSoft) },
             confirmButton = { TextButton(onClick = { message = null }) { Text("OK") } }
@@ -369,7 +360,7 @@ fun OmniCoreV4App() {
 
 @Composable
 private fun OmniTopBar(gameCount: Int, importing: Boolean, onImport: () -> Unit) {
-    Surface(color = Color(0xFF0B0D14), tonalElevation = 0.dp) {
+    Surface(color = OmniBlack, tonalElevation = 0.dp) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -379,7 +370,7 @@ private fun OmniTopBar(gameCount: Int, importing: Boolean, onImport: () -> Unit)
                 Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(OmniAccent),
                 contentAlignment = Alignment.Center
             ) {
-                Text("★", color = Color(0xFFFFD85A), fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
+                Text("★", color = OmniGold, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
             }
             Column(Modifier.weight(1f)) {
                 Text("OmniCore", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
@@ -494,7 +485,7 @@ private fun OmniLibrary(
     pendingRemoval?.let { game ->
         AlertDialog(
             onDismissRequest = { pendingRemoval = null },
-            containerColor = OmniPanelStrong,
+            containerColor = OmniSurfaceHigh,
             title = { Text("Remover da biblioteca?") },
             text = { Text("O arquivo ${game.fileName} não será apagado.", color = OmniTextSoft) },
             confirmButton = {
@@ -512,8 +503,8 @@ private fun OmniLibrary(
 private fun OmniHero(games: List<GameEntry>) {
     val represented = games.map { it.system }.distinct().size
     Card(
-        colors = CardDefaults.cardColors(containerColor = OmniHeroPanel),
-        shape = RoundedCornerShape(20.dp)
+        colors = CardDefaults.cardColors(containerColor = OmniSurface),
+        shape = RoundedCornerShape(30.dp)
     ) {
         Column(
             Modifier.fillMaxWidth().padding(20.dp),
@@ -522,7 +513,7 @@ private fun OmniHero(games: List<GameEntry>) {
             Text("OMNICORE HUB", color = OmniAccent2, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelMedium)
             Text("Uma biblioteca. Vários sistemas.", fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineSmall)
             Text(
-                "${games.size} jogo(s) • $represented sistema(s) • PS1 estável • N64 manutenção • PS2 Alpha",
+                "${games.size} jogo(s) • $represented sistema(s) • PS1 estável • PSP Alpha • PS2 Alpha • N64 manutenção",
                 color = OmniTextSoft,
                 style = MaterialTheme.typography.bodySmall
             )
@@ -539,19 +530,21 @@ private fun OmniGameCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = OmniPanel),
-        shape = RoundedCornerShape(18.dp)
+        colors = CardDefaults.cardColors(containerColor = OmniSurface),
+        shape = RoundedCornerShape(24.dp)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val accent = systemAccent(game.system)
             Box(
-                Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(OmniBadge),
+                Modifier.size(58.dp).clip(RoundedCornerShape(19.dp))
+                    .background(accent.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(game.system.shortName, color = Color.White, fontWeight = FontWeight.Black)
+                Text(game.system.shortName, color = accent, fontWeight = FontWeight.Black)
             }
             Column(Modifier.weight(1f)) {
                 Text(game.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -560,7 +553,7 @@ private fun OmniGameCard(
                         append(game.system.displayName)
                         if (game.sizeBytes > 0L) append(" • ").append(formatBytes(game.sizeBytes))
                     },
-                    color = Color(0xFF7E879F),
+                    color = OmniTextFaint,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -578,52 +571,67 @@ private fun OmniGameCard(
 @Composable
 private fun OmniSystems(
     games: List<GameEntry>,
-    onN64Settings: () -> Unit,
-    onPS2Settings: () -> Unit,
-    onPSPSettings: () -> Unit
+    onSettings: (ConsoleSystem) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Text("Sistemas", fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineMedium)
-            Text("Cada console mantém core, armazenamento, controles e perfil de performance próprios.", color = OmniTextSoft)
+            Text(
+                "Cada console tem sua página de configurações, com as mesmas seções na mesma ordem.",
+                color = OmniTextSoft
+            )
         }
         items(CoreRegistry.all()) { info ->
             val count = games.count { it.system == info.system }
+            val accent = systemAccent(info.system)
             val status = when (info.state) {
                 CoreState.READY -> "Funcional"
                 CoreState.EXPERIMENTAL -> "Alpha"
                 CoreState.PLANNED -> "Planejado"
             }
-            OmniCard {
+            val detail = when (info.system) {
+                ConsoleSystem.PLAYSTATION_1 -> "PCSX-ReARMed • CUE/BIN • CHD/PBP • saves/estados • BIOS opcional"
+                ConsoleSystem.NINTENDO_64 -> "Mupen64Plus-Next • runtime :n64 • SmartPerf protegido"
+                ConsoleSystem.PLAYSTATION_2 -> "PCSX2 / ARMSX2 • runtime :ps2 • BIOS do usuário • DualShock 2 touch"
+                ConsoleSystem.PSP -> "PPSSPP v2.0.2 • runtime :psp • OpenGL ES • savestates • CWCheat"
+                else -> "O sistema já faz parte da arquitetura/biblioteca, mas o backend ainda não foi integrado."
+            }
+            val configurable = info.system in setOf(
+                ConsoleSystem.PLAYSTATION_1,
+                ConsoleSystem.NINTENDO_64,
+                ConsoleSystem.PLAYSTATION_2,
+                ConsoleSystem.PSP
+            )
+            SettingsSection(info.system.displayName, accent) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(52.dp).clip(RoundedCornerShape(17.dp))
+                            .background(accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(info.system.shortName, color = accent, fontWeight = FontWeight.Black)
+                    }
+                    Spacer(Modifier.size(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(info.system.displayName, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
                         Text(info.name, color = OmniTextSoft, style = MaterialTheme.typography.bodySmall)
-                        Text("$count jogo(s) na biblioteca", color = Color(0xFF7E879F), style = MaterialTheme.typography.labelSmall)
+                        Text("$count jogo(s) na biblioteca", color = OmniTextFaint, style = MaterialTheme.typography.labelSmall)
                     }
                     AssistChip(onClick = {}, label = { Text(status) })
                 }
-                when (info.system) {
-                    ConsoleSystem.NINTENDO_64 -> {
-                        Text("Mupen64Plus-Next • runtime :n64 • N64 SmartPerf protegido", color = OmniTextSoft)
-                        Button(onClick = onN64Settings) { Text("Configurar Nintendo 64") }
-                    }
-                    ConsoleSystem.PLAYSTATION_2 -> {
-                        Text("Play! pinado • runtime :ps2 • DualShock 2 touch • SmartPerf PS2", color = OmniTextSoft)
-                        Button(onClick = onPS2Settings) { Text("Configurar PlayStation 2") }
-                    }
-                    ConsoleSystem.PLAYSTATION_1 ->
-                        Text("PCSX-ReARMed • CUE/BIN • CHD/PBP • saves/estados • BIOS opcional", color = OmniTextSoft)
-                    ConsoleSystem.PSP -> {
-                        Text("PPSSPP v2.0.2 • runtime :psp • OpenGL ES • savestates • CWCheat", color = OmniTextSoft)
-                        Button(onClick = onPSPSettings) { Text("Configurar PlayStation Portable") }
-                    }
-                    else ->
-                        Text("O sistema já faz parte da arquitetura/biblioteca, mas o backend ainda não foi integrado.", color = OmniTextSoft)
+                SectionNote(detail)
+                if (configurable) {
+                    Button(
+                        onClick = { onSettings(info.system) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent.copy(alpha = 0.22f),
+                            contentColor = accent
+                        )
+                    ) { Text("Configurar ${info.system.displayName}") }
                 }
             }
         }
@@ -632,16 +640,30 @@ private fun OmniSystems(
 
 @Composable
 private fun OmniSettings(
-    biosCount: Int,
-    onImportBios: () -> Unit,
-    onN64Settings: () -> Unit,
-    onPS2Settings: () -> Unit,
-    onPSPSettings: () -> Unit
+    onSettings: (ConsoleSystem) -> Unit
 ) {
-    val context = LocalContext.current
-    var ps1Preset by remember { mutableStateOf(Ps1Settings.readPreset(context)) }
-    var ps1Aspect by remember { mutableStateOf(Ps1Settings.readAspectMode(context)) }
-
+    val entries = listOf(
+        Triple(
+            ConsoleSystem.PLAYSTATION_1,
+            "PlayStation 1",
+            "Preset, gráficos, BIOS, áudio e DualShock. Só do PS1."
+        ),
+        Triple(
+            ConsoleSystem.NINTENDO_64,
+            "Nintendo 64",
+            "Preset, CPU, resolução, controles e Controller Pak. Só do N64."
+        ),
+        Triple(
+            ConsoleSystem.PLAYSTATION_2,
+            "PlayStation 2",
+            "Preset, renderer, resolução, BIOS, boot e DualShock 2 touch. Só do PS2."
+        ),
+        Triple(
+            ConsoleSystem.PSP,
+            "PlayStation Portable",
+            "Preset, gráficos, desempenho, controles touch e medidor. Cheats ficam no botão Cheats de cada jogo PSP na biblioteca."
+        )
+    )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -649,67 +671,41 @@ private fun OmniSettings(
     ) {
         item {
             Text("Ajustes", fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineMedium)
-            Text("Configuração por sistema. Ajustes de um console não vazam para outro.", color = OmniTextSoft)
+            Text(
+                "Um destino por sistema: toque para abrir a página completa de configurações.",
+                color = OmniTextSoft
+            )
         }
-        item {
-            OmniCard {
-                Text("PlayStation 1", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
-                Text("BIOS: $biosCount arquivo(s) importado(s)", color = OmniTextSoft)
-                Button(onClick = onImportBios) { Text("Importar BIOS PS1") }
-                Text("Perfil", fontWeight = FontWeight.Bold)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(Ps1Settings.Preset.entries.filter { it != Ps1Settings.Preset.CUSTOM }) { preset ->
-                        FilterChip(
-                            selected = ps1Preset == preset,
-                            onClick = {
-                                Ps1Settings.savePreset(context, preset)
-                                ps1Preset = preset
-                            },
-                            label = { Text(preset.label) }
-                        )
+        items(entries) { (system, title, subtitle) ->
+            val accent = systemAccent(system)
+            SettingsSection(title, accent) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(52.dp).clip(RoundedCornerShape(17.dp))
+                            .background(accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(system.shortName, color = accent, fontWeight = FontWeight.Black)
                     }
+                    Spacer(Modifier.size(12.dp))
+                    Text(subtitle, color = OmniTextSoft, modifier = Modifier.weight(1f))
+                    Text("›", color = accent, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
                 }
-                Text("Tela", fontWeight = FontWeight.Bold)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(Ps1Settings.AspectMode.entries) { mode ->
-                        FilterChip(
-                            selected = ps1Aspect == mode,
-                            onClick = {
-                                Ps1Settings.saveAspectMode(context, mode)
-                                ps1Aspect = mode
-                            },
-                            label = { Text(mode.label) }
-                        )
-                    }
-                }
+                Button(
+                    onClick = { onSettings(system) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent.copy(alpha = 0.22f),
+                        contentColor = accent
+                    )
+                ) { Text("Abrir ajustes ${system.shortName}") }
             }
         }
         item {
-            OmniCard {
-                Text("Nintendo 64", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
-                Text("SmartPerf, CPU, RSP, resolução, controles e Controller Pak pertencem somente ao N64.", color = OmniTextSoft)
-                Button(onClick = onN64Settings) { Text("Abrir ajustes N64") }
-            }
-        }
-        item {
-            OmniCard {
-                Text("PlayStation 2", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
-                Text("Presets, renderer, resolução, Intro OmniCore, áudio e DualShock 2 touch pertencem somente ao PS2.", color = OmniTextSoft)
-                Button(onClick = onPS2Settings) { Text("Abrir ajustes PS2") }
-            }
-        }
-        item {
-            OmniCard {
-                Text("PlayStation Portable", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
-                Text("Presets, gráficos, controles touch, medidor e cheats por jogo pertencem somente ao PSP. Cheats ficam no botão Cheats de cada jogo PSP na biblioteca.", color = OmniTextSoft)
-                Button(onClick = onPSPSettings) { Text("Abrir ajustes PSP") }
-            }
-        }
-        item {
-            OmniCard {
-                Text("OmniCore", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
-                Text("Versão ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = OmniTextSoft)
-                Text("Android 8+ • ARM64/ARMv7 • runtime nativo com compatibilidade 16 KB", color = Color(0xFF7E879F))
+            SettingsSection("OmniCore", OmniAccent) {
+                SectionNote("Versão ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                SectionNote("Android 8+ • ARM64/ARMv7 • runtime nativo com compatibilidade 16 KB")
+                SectionNote("Tema Material 3 Expressive AMOLED • navegação por destinos • configurações em página cheia")
             }
         }
     }
@@ -719,7 +715,7 @@ private fun OmniSettings(
 private fun OmniCard(content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = OmniPanel),
+        colors = CardDefaults.cardColors(containerColor = OmniSurface),
         shape = RoundedCornerShape(18.dp)
     ) {
         Column(
