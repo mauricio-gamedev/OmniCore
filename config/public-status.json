@@ -3,40 +3,40 @@
     "stable_dev": {
       "label": "Stable DEV",
       "version": "0.9.4",
-      "status": "PS1 gameplay, video, audio and controls device validated",
+      "status": "PS1: gameplay, vídeo, áudio e controles validados em aparelho",
       "tag": "v0.9.4-dev"
     },
     "n64": {
-      "label": "N64 maintenance",
+      "label": "N64 manutenção",
       "version": "0.10.23 Alpha 24",
-      "status": "Gameplay baseline protected; startup-only audio polish remains non-blocking",
+      "status": "Base de gameplay protegida; linha em manutenção",
       "tag": "v0.10.23-n64-alpha24"
     },
     "ps2": {
-      "label": "PS2 device-test",
+      "label": "PS2 testes em aparelho",
       "version": "0.11.5 Alpha 6",
-      "status": "PCSX2/ARMSX2 foundation and Visibility v1 telemetry validated in CI; physical-device testing is next",
+      "status": "Base PCSX2/ARMSX2 e telemetria Visibility v1 validadas em CI; testes em aparelho em andamento",
       "tag": "v0.11.5-ps2-alpha6"
     },
     "psp": {
-      "label": "PSP experimental preview",
-      "version": "0.12.0 Alpha 1",
-      "status": "Published known-issue preview under the current tag AlphaExperimental. The corrective PSP branch now includes image-presentation work, graphics preferences and configurable touch controls; latest CI build is running and device validation is pending.",
+      "label": "PSP em desenvolvimento",
+      "version": "Alpha 9 (PRs abertos)",
+      "status": "Preview pública antiga Alpha 1 com problemas conhecidos; linha nova PPSSPP 2.0.2 em PRs empilhados, ainda não mergeada na main. Alpha 8 validada em aparelho; Alpha 9 aguardando validação.",
       "tag": "AlphaExperimental"
     }
   },
   "latest": {
     "system": "psp",
-    "title": "PSP Alpha 1 — original experimental preview",
-    "version": "0.12.0 Alpha 1",
+    "title": "PSP Alpha 9 — configurações e cheats fora do jogo (em desenvolvimento)",
+    "version": "0.12.0-psp-alpha9",
     "tag": "AlphaExperimental",
     "release_url": "https://github.com/mauricio-gamedev/OmniCore/releases/tag/AlphaExperimental",
     "apk_url": "https://github.com/mauricio-gamedev/OmniCore/releases/download/AlphaExperimental/OmniCore.PSP.Alpha.1.Preview",
-    "summary": "This is the original PPSSPP v1.20.4 preview APK, not the newer corrective candidate. It has known image scaling/positioning and game-library import/discovery issues. The PSP-only development branch now contains an OmniCore-owned image presentation fix, conservative smart internal-resolution selection, a graphics menu, saved 1×/2×/automatic resolution choice, and configurable touch-control size, opacity and intelligent opacity. The latest build is being validated in CI; physical-device validation remains pending. A native Vulkan backend is planned but is not implemented in this release."
+    "summary": "A linha PSP nova (PPSSPP 2.0.2, savestates, controles personalizáveis, configurações fora do jogo e cheats CWCheat) está em PRs abertos e ainda não foi mergeada nem publicada como release. A única release PSP pública continua sendo a preview antiga Alpha 1, com problemas conhecidos. Vulkan não está implementado; o host usa OpenGL ES."
   },
   "next_update": {
-    "title": "PSP graphics and touch-control configuration",
-    "status": "In development — CI running; physical-device verification pending",
-    "summary": "The PSP branch adds aspect-preserving framebuffer presentation, conservative device-aware resolution selection, persistent graphics resolution settings, touch-control size and opacity controls, and intelligent opacity. Vulkan is a separate future backend task and must not be presented as supported until it is genuinely implemented and tested."
+    "title": "Validação da Alpha 9 e padronização das configurações",
+    "status": "Alpha 9 compilada, aguardando validação em aparelho",
+    "summary": "Depois da validação: editor de layout fora do jogo, padronização visual das configurações entre sistemas, merge da linha PSP e primeira release pública da linha nova."
   }
 }
