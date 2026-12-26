@@ -120,7 +120,8 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                         title = "Filtro anisotrópico (texturas em ângulo)",
                         options = listOf("Desligado", "2×", "4×", "8×", "16×"),
                         selected = anisotropicValues.indexOf(config.anisotropic)
-                            .coerceAtLeast(0)
+                            .coerceAtLeast(0),
+                        accent = accent
                     ) { saveCustom(config.copy(anisotropic = anisotropicValues[it])) }
                     ChoiceRow(
                         title = "Efeitos em resolução menor",

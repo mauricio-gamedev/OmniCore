@@ -201,3 +201,4 @@ settings keys are unchanged, so existing choices carry over. Dead
 pre-V4 UIs were removed. CI/device validation pending.
 Dead pre-V4 UIs (`OmniCoreApp.kt`, `OmniCoreV3App.kt`) were removed in
 the same change; the V4 hub is the only shell.
+CI fix: shared-component accent argument on two settings rows.

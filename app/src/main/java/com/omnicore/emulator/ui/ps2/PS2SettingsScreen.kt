@@ -296,7 +296,8 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                     ToggleRow(
                         "Precisão radial",
                         "Deadzone radial com controle fino no centro e 100% de alcance na borda.",
-                        input.precisionAnalog
+                        input.precisionAnalog,
+                        accent = accent
                     ) { saveInput(input.copy(precisionAnalog = it)) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         AssistChip(
