@@ -11,7 +11,7 @@ class PS2SettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             OmniCoreTheme {
-                PS2SettingsDialog(onDismiss = { finish() })
+                PS2SettingsScreen(onBack = { finish() })
             }
         }
     }
