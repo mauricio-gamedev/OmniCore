@@ -25,7 +25,9 @@ import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.SectionNote
 import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
+import com.omnicore.emulator.emulation.PSPGamepadOverlayView
 import com.omnicore.emulator.ui.components.ToggleRow
+import com.omnicore.emulator.ui.components.TouchControlsPreview
 import com.omnicore.emulator.ui.theme.systemAccent
 
 /**
@@ -48,6 +50,7 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
     var vibration by remember { mutableIntStateOf(PSPSettings.vibrationIntensity(context)) }
     var smartOpacity by remember { mutableStateOf(PSPSettings.smartOpacity(context)) }
     var floating by remember { mutableStateOf(PSPSettings.analogFloating(context)) }
+    var editingControls by remember { mutableStateOf(false) }
 
     fun saveCustom(next: PSPSettings.Config) {
         PSPSettings.saveCustomConfig(context, next)
@@ -60,7 +63,8 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
         subtitle = "PPSSPP v2.0.2 • runtime isolado :psp • OpenGL ES",
         accent = accent,
         badge = "PSP",
-        onBack = onBack
+        onBack = onBack,
+        userScrollEnabled = !editingControls
     ) {
                 item {
                     SectionNote("As mudanças salvam na hora e valem na próxima abertura do jogo.")
@@ -208,6 +212,19 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
 
                 item {
                     SettingsSection("Controles touch", accent) {
+                    TouchControlsPreview(
+                        accent = accent,
+                        editing = editingControls,
+                        onEditingChange = { editingControls = it },
+                        refreshKey = floating,
+                        factory = { ctx -> PSPGamepadOverlayView(ctx) },
+                        update = { view ->
+                            (view as PSPGamepadOverlayView).apply {
+                                applyControlSettings(opacity, size, smartOpacity)
+                                if (isEditMode() != editingControls) setEditMode(editingControls)
+                            }
+                        }
+                    )
                     PercentSlider("Opacidade geral", opacity, 20, 100, 4, accent) {
                         opacity = it
                         PSPSettings.saveControlOpacity(context, it)
@@ -247,8 +264,8 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                         PSPSettings.saveAnalogFloating(context, it)
                     }
                     Text(
-                        "Para mover, redimensionar ou ocultar cada botão: dentro do jogo, " +
-                            "menu ⋮ → Editar layout dos controles.",
+                        "Arraste os controles na prévia acima (Editar posição). " +
+                            "Redimensionar/ocultar cada botão continua no menu ⋮ dentro do jogo.",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 5.dp)
                     )

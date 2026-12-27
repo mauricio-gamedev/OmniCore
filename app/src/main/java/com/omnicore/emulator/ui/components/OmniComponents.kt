@@ -58,6 +58,7 @@ fun SettingsPage(
     accent: Color,
     badge: String,
     onBack: () -> Unit,
+    userScrollEnabled: Boolean = true,
     content: LazyListScope.() -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -101,6 +102,7 @@ fun SettingsPage(
             modifier = Modifier.padding(padding).fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
+            userScrollEnabled = userScrollEnabled,
             content = content
         )
     }

@@ -16,13 +16,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.omnicore.emulator.model.ConsoleSystem
+import com.omnicore.emulator.emulation.GamepadOverlayView
+import com.omnicore.emulator.settings.InputSettings
 import com.omnicore.emulator.settings.Ps1Settings
 import com.omnicore.emulator.storage.Ps1Files
 import com.omnicore.emulator.ui.components.ChoiceRow
 import com.omnicore.emulator.ui.components.SectionNote
 import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
+import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.ToggleRow
+import com.omnicore.emulator.ui.components.TouchControlsPreview
 import com.omnicore.emulator.ui.theme.systemAccent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -43,6 +47,13 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
     var config by remember { mutableStateOf(Ps1Settings.resolve(context)) }
     var biosCount by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
+    var editingControls by remember { mutableStateOf(false) }
+    var touchOpacity by remember {
+        mutableIntStateOf((InputSettings.resolve(context).touchOpacity * 100).toInt())
+    }
+    var touchScale by remember {
+        mutableIntStateOf((InputSettings.resolve(context).touchScale * 100).toInt())
+    }
 
     LaunchedEffect(Unit) {
         biosCount = withContext(Dispatchers.IO) { Ps1Files.biosFiles(context).size }
@@ -76,7 +87,8 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
         subtitle = "PCSX-ReARMed • CUE/BIN • CHD/PBP • BIOS opcional",
         accent = accent,
         badge = "PS1",
-        onBack = onBack
+        onBack = onBack,
+        userScrollEnabled = !editingControls
     ) {
         item {
             SettingsSection("Preset", accent) {
@@ -187,6 +199,28 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
         }
         item {
             SettingsSection("Controles touch", accent) {
+                TouchControlsPreview(
+                    accent = accent,
+                    editing = editingControls,
+                    onEditingChange = { editingControls = it },
+                    refreshKey = touchOpacity to touchScale,
+                    factory = { ctx ->
+                        GamepadOverlayView(ctx, previewMode = true)
+                            .apply { if (editingControls) toggleEditMode() }
+                    },
+                    update = { view ->
+                        val overlay = view as GamepadOverlayView
+                        if (overlay.isEditing() != editingControls) overlay.toggleEditMode()
+                    }
+                )
+                PercentSlider("Opacidade geral", touchOpacity, 35, 100, 5, accent) {
+                    touchOpacity = it
+                    InputSettings.saveTouchOpacity(context, it / 100f)
+                }
+                PercentSlider("Tamanho geral", touchScale, 80, 120, 5, accent) {
+                    touchScale = it
+                    InputSettings.saveTouchScale(context, it / 100f)
+                }
                 ToggleRow(
                     "DualShock (analógicos)",
                     "Controle analógico com vibração quando o jogo suporta.",
@@ -196,7 +230,7 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
                     Ps1Settings.saveDualShock(context, it)
                     config = Ps1Settings.resolve(context)
                 }
-                SectionNote("Layout e tamanho dos botões ficam no menu dentro do jogo, como nos outros núcleos.")
+                SectionNote("Posições arrastadas aqui valem como layout geral; dentro do jogo o editor continua disponível por jogo.")
             }
         }
         item {

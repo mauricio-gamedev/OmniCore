@@ -29,7 +29,9 @@ import com.omnicore.emulator.model.ConsoleSystem
 import com.omnicore.emulator.ui.components.SectionNote
 import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
+import com.omnicore.emulator.emulation.N64GamepadOverlayView
 import com.omnicore.emulator.ui.components.ToggleRow
+import com.omnicore.emulator.ui.components.TouchControlsPreview
 import com.omnicore.emulator.ui.theme.systemAccent
 
 @Composable
@@ -38,6 +40,7 @@ fun N64SettingsScreen(onBack: () -> Unit) {
     val device = remember { N64PerformanceProfile.detect(context) }
     var config by remember { mutableStateOf(N64Settings.resolve(context)) }
     var input by remember { mutableStateOf(N64InputSettings.resolve(context)) }
+    var editingControls by remember { mutableStateOf(false) }
 
     fun refreshCore() { config = N64Settings.resolve(context) }
     fun saveCore(next: N64Settings.Config) {
@@ -55,7 +58,8 @@ fun N64SettingsScreen(onBack: () -> Unit) {
         subtitle = "Mupen64Plus-Next • configuração isolada",
         accent = accent,
         badge = "N64",
-        onBack = onBack
+        onBack = onBack,
+        userScrollEnabled = !editingControls
     ) {
                 item {
                     SettingsSection("Extras · Aparelho", accent) {
@@ -152,6 +156,19 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                 }
                 item {
                     SettingsSection("Controles touch", accent) {
+                    TouchControlsPreview(
+                        accent = accent,
+                        editing = editingControls,
+                        onEditingChange = { editingControls = it },
+                        refreshKey = input,
+                        factory = { ctx ->
+                            N64GamepadOverlayView(ctx, input)
+                                .apply { setEditMode(editingControls) }
+                        },
+                        update = { view ->
+                            (view as N64GamepadOverlayView).setEditMode(editingControls)
+                        }
+                    )
                     Text("A/B, Z, L/R, Start, analógico, D-pad e quatro C-buttons com multitouch independente.", style = MaterialTheme.typography.bodySmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(N64InputSettings.CButtonMode.entries) { mode ->
