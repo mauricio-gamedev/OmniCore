@@ -12,7 +12,7 @@ import com.omnicore.emulator.model.GameEntry
 class PS2Core : EmulatorCore {
     override val info = CoreInfo(
         id = "play-ps2",
-        name = "PCSX2 / ARMSX2",
+        name = "Play! PS2",
         system = ConsoleSystem.PLAYSTATION_2,
         state = CoreState.EXPERIMENTAL,
         version = "pinned 04bde0df"

@@ -607,7 +607,17 @@ private fun OmniSystems(
                     }
                     Spacer(Modifier.size(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(info.name, color = OmniTextSoft, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            // PS2Core still carries the legacy "Play! PS2" name;
+                            // the runtime is PCSX2 / ARMSX2 since Alpha 6.
+                            if (info.system == ConsoleSystem.PLAYSTATION_2) {
+                                "PCSX2 / ARMSX2"
+                            } else {
+                                info.name
+                            },
+                            color = OmniTextSoft,
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         Text("$count jogo(s) na biblioteca", color = OmniTextFaint, style = MaterialTheme.typography.labelSmall)
                     }
                     AssistChip(onClick = {}, label = { Text(status) })
