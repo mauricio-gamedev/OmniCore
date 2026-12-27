@@ -12,8 +12,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +21,7 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -30,26 +31,20 @@ import com.omnicore.emulator.ui.theme.OmniTextFaint
 import com.omnicore.emulator.ui.theme.OmniTextSoft
 
 /**
- * Alpha 11 live touch-controls preview: hosts the real in-game overlay
- * view of a core inside a 16:9 landscape frame, so size/opacity/preset
- * changes reflect immediately and, in edit mode, controls can be
- * dragged to position outside the game. The overlay itself persists
- * positions/scales through the same preferences it uses in game —
- * no new storage keys.
- *
- * [refreshKey] recreates the overlay when the underlying config
- * object changes (cores whose overlay takes an immutable config);
- * [update] reapplies live values on every recomposition (cores with
- * an apply-settings entry point).
+ * Read-only touch-controls preview (Alpha 11) with the Alpha 12
+ * fullscreen landscape editor as the editing entry point: editing
+ * inside this small frame made buttons render at about half their
+ * in-game size, so dragging now happens on a real landscape page.
+ * The preview itself absorbs touches so it never reaches a native
+ * bridge from the settings process.
  */
 @Composable
 fun TouchControlsPreview(
     accent: Color,
-    editing: Boolean,
-    onEditingChange: (Boolean) -> Unit,
     refreshKey: Any?,
     factory: (Context) -> View,
-    update: (View) -> Unit = {}
+    update: (View) -> Unit = {},
+    onEditFullscreen: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -62,26 +57,12 @@ fun TouchControlsPreview(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !editing,
-                    onClick = { onEditingChange(false) },
-                    label = { Text("Prévia") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = accent.copy(alpha = 0.24f),
-                        selectedLabelColor = accent
-                    )
+            Button(
+                onClick = onEditFullscreen,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent, contentColor = Color(0xFF101018)
                 )
-                FilterChip(
-                    selected = editing,
-                    onClick = { onEditingChange(true) },
-                    label = { Text("Editar posição") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = accent.copy(alpha = 0.24f),
-                        selectedLabelColor = accent
-                    )
-                )
-            }
+            ) { Text("Editar em tela cheia", fontWeight = FontWeight.Bold) }
         }
         Box(
             Modifier
@@ -108,16 +89,23 @@ fun TouchControlsPreview(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            // Read-only: swallow touches before they reach the overlay.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+            )
         }
         Text(
-            if (editing) {
-                "Arraste cada controle para a posição desejada — salva na hora, " +
-                    "no mesmo layout usado dentro do jogo. A página não rola " +
-                    "enquanto você edita; toque em Prévia para voltar."
-            } else {
-                "Como os controles aparecem no jogo. Tamanho, opacidade e " +
-                    "preset refletem aqui em tempo real."
-            },
+            "Como os controles aparecem no jogo. Tamanho, opacidade e " +
+                "preset refletem aqui; para arrastar posição, abra o " +
+                "editor em tela cheia (paisagem, igual ao jogo).",
             color = OmniTextSoft,
             style = MaterialTheme.typography.bodySmall
         )

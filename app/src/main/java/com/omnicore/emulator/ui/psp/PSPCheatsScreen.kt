@@ -63,12 +63,21 @@ fun PSPCheatsScreen(game: GameEntry, onBack: () -> Unit) {
 
     fun cheatsDir(): File = File(File(context.filesDir, "psp"), "cheats")
 
+    // Alpha 12: serialize saves so rapid toggles cannot interleave
+    // writes or lose the newest state; surface failures in the UI.
+    val persistDispatcher = remember { Dispatchers.IO.limitedParallelism(1) }
+
     fun persist(next: List<PSPCheats.Cheat>) {
         val id = discId ?: return
         cheats = next
         val title = gameTitle
-        scope.launch(Dispatchers.IO) {
-            PSPCheats.save(cheatsDir(), id, title, next)
+        scope.launch(persistDispatcher) {
+            val ok = PSPCheats.save(cheatsDir(), id, title, next)
+            if (!ok) {
+                withContext(Dispatchers.Main) {
+                    message = "Não consegui salvar a lista de cheats. Tente de novo."
+                }
+            }
         }
     }
 

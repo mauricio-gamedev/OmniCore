@@ -229,7 +229,7 @@ object PSPCheats {
         runCatching {
             if (!cheatsDir.isDirectory && !cheatsDir.mkdirs()) return false
             val target = File(cheatsDir, iniFileName(discId))
-            val temp = File(cheatsDir, iniFileName(discId) + ".tmp")
+            val temp = File(cheatsDir, iniFileName(discId) + "." + System.nanoTime() + ".tmp")
             temp.writeText(serializeIni(discId, gameTitle, cheats), Charsets.UTF_8)
             if (!temp.renameTo(target)) {
                 temp.copyTo(target, overwrite = true)

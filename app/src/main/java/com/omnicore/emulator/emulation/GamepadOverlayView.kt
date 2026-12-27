@@ -628,7 +628,7 @@ class GamepadOverlayView(
         val actionX = event.getX(actionIndex)
         val actionY = event.getY(actionIndex)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            if (editorButtonRect(0).contains(actionX, actionY)) { setEditMode(false); return true }
+            if (editorButtonRect(0).contains(actionX, actionY)) { setEditMode(false); onEditFinished?.invoke(); return true }
             if (editorButtonRect(1).contains(actionX, actionY)) {
                 config = config.copy(showDpad = !config.showDpad)
                 persistGameConfig()
@@ -691,10 +691,13 @@ class GamepadOverlayView(
         return true
     }
 
+    /** Alpha 12: fullscreen editor closes when CONCLUIR is tapped. */
+    var onEditFinished: (() -> Unit)? = null
+
     fun toggleEditMode() = setEditMode(!editMode)
     fun isEditing(): Boolean = editMode
 
-    private fun setEditMode(enabled: Boolean) {
+    fun setEditMode(enabled: Boolean) {
         editMode = enabled
         menuVisible = false
         editPointerId = -1
@@ -972,7 +975,12 @@ class GamepadOverlayView(
     }
 
     private fun persistGameConfig() {
-        if (previewMode) return
+        if (previewMode) {
+            // Global layout editor: persist the dpad toggle globally
+            // instead of dropping it (Alpha 12 audit fix).
+            InputSettings.saveShowDpad(context, config.showDpad)
+            return
+        }
         InputSettings.saveGameConfig(context, gameKey, config)
     }
 

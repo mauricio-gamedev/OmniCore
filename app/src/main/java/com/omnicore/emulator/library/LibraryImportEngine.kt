@@ -248,7 +248,7 @@ object LibraryImportEngine {
                 preferredSystem != null && preferredSystem in candidates -> preferredSystem
                 explicitOnly -> null
                 activeCandidates.size == 1 -> activeCandidates.single()
-                candidates.size == 1 -> candidates.single()
+                candidates.size == 1 && candidates.single() in ACTIVE_SYSTEMS -> candidates.single()
                 else -> null
             }
 
@@ -317,6 +317,9 @@ object LibraryImportEngine {
     private val ACTIVE_SYSTEMS = setOf(
         ConsoleSystem.PLAYSTATION_1,
         ConsoleSystem.NINTENDO_64,
-        ConsoleSystem.PLAYSTATION_2
+        ConsoleSystem.PLAYSTATION_2,
+        // Alpha 12: without PSP here, a PSP .pbp in Auto mode was
+        // imported as PS1 (its only active candidate).
+        ConsoleSystem.PSP
     )
 }

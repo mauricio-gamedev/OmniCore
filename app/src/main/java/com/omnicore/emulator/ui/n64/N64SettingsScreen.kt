@@ -1,5 +1,7 @@
 package com.omnicore.emulator.ui.n64
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +34,7 @@ import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.emulation.N64GamepadOverlayView
 import com.omnicore.emulator.ui.components.ToggleRow
 import com.omnicore.emulator.ui.components.TouchControlsPreview
+import com.omnicore.emulator.ui.touch.TouchEditorActivity
 import com.omnicore.emulator.ui.theme.systemAccent
 
 @Composable
@@ -40,7 +43,6 @@ fun N64SettingsScreen(onBack: () -> Unit) {
     val device = remember { N64PerformanceProfile.detect(context) }
     var config by remember { mutableStateOf(N64Settings.resolve(context)) }
     var input by remember { mutableStateOf(N64InputSettings.resolve(context)) }
-    var editingControls by remember { mutableStateOf(false) }
 
     fun refreshCore() { config = N64Settings.resolve(context) }
     fun saveCore(next: N64Settings.Config) {
@@ -53,13 +55,18 @@ fun N64SettingsScreen(onBack: () -> Unit) {
     }
 
     val accent = systemAccent(ConsoleSystem.NINTENDO_64)
+    val touchEditor = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+                        input = N64InputSettings.resolve(context)
+    }
+
     SettingsPage(
         title = "Nintendo 64",
         subtitle = "Mupen64Plus-Next • configuração isolada",
         accent = accent,
         badge = "N64",
         onBack = onBack,
-        userScrollEnabled = !editingControls
     ) {
                 item {
                     SettingsSection("Extras · Aparelho", accent) {
@@ -158,15 +165,12 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                     SettingsSection("Controles touch", accent) {
                     TouchControlsPreview(
                         accent = accent,
-                        editing = editingControls,
-                        onEditingChange = { editingControls = it },
                         refreshKey = input,
-                        factory = { ctx ->
-                            N64GamepadOverlayView(ctx, input)
-                                .apply { setEditMode(editingControls) }
-                        },
-                        update = { view ->
-                            (view as N64GamepadOverlayView).setEditMode(editingControls)
+                        factory = { ctx -> N64GamepadOverlayView(ctx, input) },
+                        onEditFullscreen = {
+                            touchEditor.launch(
+                                TouchEditorActivity.intent(context, ConsoleSystem.NINTENDO_64)
+                            )
                         }
                     )
                     Text("A/B, Z, L/R, Start, analógico, D-pad e quatro C-buttons com multitouch independente.", style = MaterialTheme.typography.bodySmall)

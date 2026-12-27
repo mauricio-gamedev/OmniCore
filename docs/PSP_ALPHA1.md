@@ -217,3 +217,27 @@ persisting through the same layout preferences used in game (PSP
 control position/scale keys via a preview mode that never touches
 per-game profiles). Page scroll locks while editing. No persistence
 keys changed. CI/device validation pending.
+
+
+## Alpha 12: fullscreen touch editor + cheat startup fix + stability
+
+- Touch-controls editing opens a fullscreen landscape page (same size
+  as the game) for PS1/N64/PS2/PSP, hosting each core's real overlay
+  in edit mode with global opacity/size sliders and per-control
+  actions; the settings preview is now read-only with an
+  "Editar em tela cheia" entry. Same persisted layouts, no new keys.
+- Cheats imported/toggled outside the game now apply: the saved list
+  is published to `saves/PSP/Cheats/<DISCID>.ini` before the core
+  boots (PPSSPP's own `__CheatStart` parses it), plus a delayed
+  post-boot reapply through the libretro API. Previously the startup
+  `retro_cheat_set` ran before the loader filled DISC_ID, so
+  PPSSPP 2.0.2 wrote to a fake-ID file and nothing applied.
+- Stability pass: presenter restores full vertex-attribute state;
+  PSP PBP is no longer imported as PS1 in Auto mode; one corrupt
+  library item no longer wipes the library; ROM cache hit requires
+  exact length and atomic metadata; PSP overlay preview/editor no
+  longer loads the native runtime in the main process; cheat saves
+  are serialized with unique temp files and visible errors; NaN
+  layout values are rejected; stale import texts corrected.
+
+Note: N64/PS2 overlays stay scope-guard protected; the fullscreen editor recreates them on global slider changes instead of modifying them.

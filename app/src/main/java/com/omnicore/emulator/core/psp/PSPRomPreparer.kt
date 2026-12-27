@@ -20,7 +20,10 @@ object PSPRomPreparer {
         val metadata = File(paths.roms, "$key.meta")
         val fingerprint = listOf(game.uri, game.fileName, game.sizeBytes.toString()).joinToString("\n")
 
-        if (target.isFile && target.length() > 0L && metadata.isFile && metadata.readText() == fingerprint) {
+        if (target.isFile && target.length() > 0L &&
+            (game.sizeBytes <= 0L || target.length() == game.sizeBytes) &&
+            metadata.isFile && metadata.readText() == fingerprint
+        ) {
             return@runCatching target
         }
 
@@ -58,7 +61,12 @@ object PSPRomPreparer {
                 temporary.delete()
                 true
             }.getOrDefault(false)) { "Não foi possível concluir o cache PSP." }
-            metadata.writeText(fingerprint)
+            val metaTemp = File(paths.roms, "$key.meta.tmp")
+            metaTemp.writeText(fingerprint)
+            if (!metaTemp.renameTo(metadata)) {
+                metaTemp.copyTo(metadata, overwrite = true)
+                metaTemp.delete()
+            }
             target
         } catch (error: Throwable) {
             temporary.delete()

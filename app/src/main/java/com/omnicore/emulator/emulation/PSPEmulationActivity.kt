@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Bundle
+import android.util.Log
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -256,6 +257,30 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         )
     }
 
+
+    /**
+     * Writes the master cheat list to the PPSSPP-native location
+     * (saves/PSP/Cheats/<DISCID>.ini) so the core itself loads it at
+     * boot with ppsspp_cheats enabled. Also removes stale native
+     * files when the list is empty/disabled-only handling is left to
+     * the file content (_C0 lines), matching PPSSPP semantics.
+     */
+    private fun publishNativeCheats(paths: PSPStorage.Paths) {
+        val id = discId ?: run {
+            Log.w(TAG, "cheats: no disc id, native publish skipped")
+            return
+        }
+        val saved = PSPCheats.load(paths.cheats, id)
+        val nativeDir = File(File(paths.saves, "PSP"), "Cheats")
+        val ok = PSPCheats.save(nativeDir, id, "", saved)
+        Log.i(
+            TAG,
+            "cheats published id=$id total=${saved.size} " +
+                "enabled=${saved.count { it.enabled }} " +
+                "file=${File(nativeDir, PSPCheats.iniFileName(id)).absolutePath} ok=$ok"
+        )
+    }
+
     private fun prepareGameAsync(game: GameEntry) {
         statusView.text = "PSP • preparando ROM e assets…"
         worker.execute {
@@ -307,7 +332,15 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 if (!PSPNativeBridge.hasCore()) {
                     failure = "PPSSPP v2.0.2 não está no pacote. Verifique a compilação do core."
                 } else if (surface.isValid) {
-                    generation = PSPNativeBridge.start(
+                    // Alpha 12: publish the saved cheat list to the
+                // PPSSPP-native per-game file BEFORE the core boots.
+                // retro_cheat_set during startup runs before the
+                // loader fills DISC_ID, so PPSSPP 2.0.2 writes to a
+                // fake-ID file and the cheats never apply (the bug
+                // behind "imported outside the game, does nothing").
+                // The native __CheatStart parses this file at boot.
+                publishNativeCheats(paths)
+                generation = PSPNativeBridge.start(
                         surface = surface,
                         romPath = rom.absolutePath,
                         systemDir = paths.system.absolutePath,
@@ -336,17 +369,24 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 // (file picker/minimize race): detach and keep the
                 // session alive instead of stopping and reloading.
                 if (!surfaceReady) PSPNativeBridge.detachSurface(generation)
-                // Reapply the saved CWCheat list for this disc, like
-                // PPSSPP does with Enable Cheats on.
+                // Belt and braces: reapply through the libretro API
+                // only after the core had time to finish booting, so
+                // GetDiscID() is real. Delayed, never at startup.
                 val id = discId
                 val cheatPaths = storagePaths
                 if (id != null && cheatPaths != null) {
                     val saved = PSPCheats.load(cheatPaths.cheats, id)
                     if (saved.isNotEmpty()) {
-                        PSPNativeBridge.applyCheats(
-                            saved.map { it.enabled to it.codeString() },
-                            generation
-                        )
+                        val gen = generation
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            if (!destroyed && started && sessionGeneration == gen) {
+                                val ok = PSPNativeBridge.applyCheats(
+                                    saved.map { it.enabled to it.codeString() }, gen
+                                )
+                                Log.i(TAG, "cheats reapplied post-boot id=$id " +
+                                    "total=${saved.size} enabled=${saved.count { it.enabled }} ok=$ok")
+                            }
+                        }, CHEAT_REAPPLY_DELAY_MS)
                     }
                 }
                 PSPNativeBridge.setPaused(
@@ -793,6 +833,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val TAG = "OmniCore-PSP"
+        private const val CHEAT_REAPPLY_DELAY_MS = 6000L
         private const val STATUS_POLL_MS = 800L
         private const val ANALOG_DEADZONE = 0.10f
         private const val MENU_PAUSE = 1
