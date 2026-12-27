@@ -239,3 +239,5 @@ keys changed. CI/device validation pending.
   longer loads the native runtime in the main process; cheat saves
   are serialized with unique temp files and visible errors; NaN
   layout values are rejected; stale import texts corrected.
+
+Note: N64/PS2 overlays stay scope-guard protected; the fullscreen editor recreates them on global slider changes instead of modifying them.
