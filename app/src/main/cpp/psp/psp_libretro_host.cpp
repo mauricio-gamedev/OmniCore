@@ -888,14 +888,34 @@ void LibretroHost::presentFrame() {
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &savedArrayBuffer);
     GLint savedScissorBox[4] = {0, 0, 0, 0};
     glGetIntegerv(GL_SCISSOR_BOX, savedScissorBox);
-    GLint savedPositionAttrib = GL_FALSE;
-    GLint savedTexCoordAttrib = GL_FALSE;
-    glGetVertexAttribiv(
-        static_cast<GLuint>(presenterPosition_), GL_VERTEX_ATTRIB_ARRAY_ENABLED,
-        &savedPositionAttrib);
-    glGetVertexAttribiv(
-        static_cast<GLuint>(presenterTexCoord_), GL_VERTEX_ATTRIB_ARRAY_ENABLED,
-        &savedTexCoordAttrib);
+    // Save the full per-attribute vertex state, not just the enable
+    // flags: the presenter overwrites the attribute pointers with a
+    // stack array, and the core caches vertex state between frames.
+    // Restoring only the enables left the core pointing at dead
+    // stack memory (Alpha 12 stability fix).
+    struct SavedAttrib {
+        GLint enabled = GL_FALSE;
+        GLint buffer = 0;
+        GLint size = 4;
+        GLint type = GL_FLOAT;
+        GLint normalized = GL_FALSE;
+        GLint stride = 0;
+        void* pointer = nullptr;
+    };
+    const auto saveAttrib = [](GLint location) {
+        SavedAttrib saved;
+        const GLuint index = static_cast<GLuint>(location);
+        glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &saved.enabled);
+        glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &saved.buffer);
+        glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_SIZE, &saved.size);
+        glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_TYPE, &saved.type);
+        glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED, &saved.normalized);
+        glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &saved.stride);
+        glGetVertexAttribPointerv(index, GL_VERTEX_ATTRIB_ARRAY_POINTER, &saved.pointer);
+        return saved;
+    };
+    const SavedAttrib savedPositionAttrib = saveAttrib(presenterPosition_);
+    const SavedAttrib savedTexCoordAttrib = saveAttrib(presenterTexCoord_);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, surfaceWidth, surfaceHeight);
@@ -966,16 +986,21 @@ void LibretroHost::presentFrame() {
         static_cast<GLuint>(presenterTexCoord_), 2, GL_FLOAT, GL_FALSE,
         4 * static_cast<GLsizei>(sizeof(GLfloat)), vertices + 2);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    if (savedPositionAttrib == GL_TRUE) {
-        glEnableVertexAttribArray(static_cast<GLuint>(presenterPosition_));
-    } else {
-        glDisableVertexAttribArray(static_cast<GLuint>(presenterPosition_));
-    }
-    if (savedTexCoordAttrib == GL_TRUE) {
-        glEnableVertexAttribArray(static_cast<GLuint>(presenterTexCoord_));
-    } else {
-        glDisableVertexAttribArray(static_cast<GLuint>(presenterTexCoord_));
-    }
+    const auto restoreAttrib = [](GLint location, const SavedAttrib& saved) {
+        const GLuint index = static_cast<GLuint>(location);
+        glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(saved.buffer));
+        glVertexAttribPointer(
+            index, saved.size, static_cast<GLenum>(saved.type),
+            static_cast<GLboolean>(saved.normalized), saved.stride,
+            saved.pointer);
+        if (saved.enabled == GL_TRUE) {
+            glEnableVertexAttribArray(index);
+        } else {
+            glDisableVertexAttribArray(index);
+        }
+    };
+    restoreAttrib(presenterPosition_, savedPositionAttrib);
+    restoreAttrib(presenterTexCoord_, savedTexCoordAttrib);
     glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(savedArrayBuffer));
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(savedTexture0));

@@ -1,5 +1,7 @@
 package com.omnicore.emulator.ui.psp
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -28,6 +30,7 @@ import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.emulation.PSPGamepadOverlayView
 import com.omnicore.emulator.ui.components.ToggleRow
 import com.omnicore.emulator.ui.components.TouchControlsPreview
+import com.omnicore.emulator.ui.touch.TouchEditorActivity
 import com.omnicore.emulator.ui.theme.systemAccent
 
 /**
@@ -50,7 +53,6 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
     var vibration by remember { mutableIntStateOf(PSPSettings.vibrationIntensity(context)) }
     var smartOpacity by remember { mutableStateOf(PSPSettings.smartOpacity(context)) }
     var floating by remember { mutableStateOf(PSPSettings.analogFloating(context)) }
-    var editingControls by remember { mutableStateOf(false) }
 
     fun saveCustom(next: PSPSettings.Config) {
         PSPSettings.saveCustomConfig(context, next)
@@ -58,13 +60,19 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
     }
 
     val accent = systemAccent(ConsoleSystem.PSP)
+    val touchEditor = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+                        opacity = PSPSettings.controlOpacity(context)
+                        size = PSPSettings.controlSize(context)
+    }
+
     SettingsPage(
         title = "PlayStation Portable",
         subtitle = "PPSSPP v2.0.2 • runtime isolado :psp • OpenGL ES",
         accent = accent,
         badge = "PSP",
         onBack = onBack,
-        userScrollEnabled = !editingControls
     ) {
                 item {
                     SectionNote("As mudanças salvam na hora e valem na próxima abertura do jogo.")
@@ -214,15 +222,16 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                     SettingsSection("Controles touch", accent) {
                     TouchControlsPreview(
                         accent = accent,
-                        editing = editingControls,
-                        onEditingChange = { editingControls = it },
                         refreshKey = floating,
-                        factory = { ctx -> PSPGamepadOverlayView(ctx) },
+                        factory = { ctx -> PSPGamepadOverlayView(ctx, previewMode = true) },
                         update = { view ->
-                            (view as PSPGamepadOverlayView).apply {
-                                applyControlSettings(opacity, size, smartOpacity)
-                                if (isEditMode() != editingControls) setEditMode(editingControls)
-                            }
+                            (view as PSPGamepadOverlayView)
+                                .applyControlSettings(opacity, size, smartOpacity)
+                        },
+                        onEditFullscreen = {
+                            touchEditor.launch(
+                                TouchEditorActivity.intent(context, ConsoleSystem.PSP)
+                            )
                         }
                     )
                     PercentSlider("Opacidade geral", opacity, 20, 100, 4, accent) {

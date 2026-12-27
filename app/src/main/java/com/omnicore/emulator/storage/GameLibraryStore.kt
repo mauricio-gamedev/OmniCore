@@ -15,7 +15,11 @@ class GameLibraryStore(context: Context) {
             val array = JSONArray(raw)
             buildList {
                 for (i in 0 until array.length()) {
-                    val item = array.getJSONObject(i)
+                    // Alpha 12: one corrupt/unknown item must not wipe
+                    // the whole library (the next save would persist
+                    // the loss).
+                    val item = runCatching { array.getJSONObject(i) }.getOrNull() ?: continue
+                    runCatching {
                     val companions = item.optJSONArray("companionUris")
                     add(
                         GameEntry(
@@ -34,8 +38,9 @@ class GameLibraryStore(context: Context) {
                             }
                         )
                     )
+                    }
                 }
-            }
+            }.distinctBy { it.id }.distinctBy { it.uri }
         }.getOrElse { emptyList() }
     }
 

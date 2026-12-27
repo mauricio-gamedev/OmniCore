@@ -312,7 +312,7 @@ fun OmniCoreV4App() {
                         if (importSystem == ConsoleSystem.PSP) {
                             "PSP selecionado: ISO/CSO/PBP serão importados como PSP; a seleção de pasta também procura jogos em subpastas."
                         } else {
-                            "Para jogos de PSP, selecione PSP aqui antes de escolher os arquivos ou a pasta. Isso evita confundir imagens de consoles diferentes."
+                            "No modo automático, ISO/CSO de PSP são reconhecidos pelo conteúdo. PBP é ambíguo: selecione PSP aqui para importar PBP como PSP."
                         },
                         color = OmniTextSoft,
                         style = MaterialTheme.typography.bodySmall
@@ -333,7 +333,7 @@ fun OmniCoreV4App() {
                         colors = ButtonDefaults.buttonColors(containerColor = OmniSurfaceHigh)
                     ) { Text("Selecionar arquivos") }
                     Text(
-                        "N64: Z64/N64/V64/ZIP/GZIP • PS1: CUE/BIN • PS2: ISO validada ou seleção manual • PSP: ISO/CSO/PBP com seleção PSP.",
+                        "N64: Z64/N64/V64/ZIP/GZIP • PS1: CUE/BIN • PS2: ISO validada ou seleção manual • PSP: ISO/CSO por conteúdo, PBP com seleção PSP.",
                         style = MaterialTheme.typography.bodySmall,
                         color = OmniTextFaint
                     )

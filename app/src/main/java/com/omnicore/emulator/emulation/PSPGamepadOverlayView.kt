@@ -38,7 +38,12 @@ import kotlin.math.sqrt
  *
  * Button ids match the upstream PPSSPP libretro mapping.
  */
-class PSPGamepadOverlayView(context: Context) : View(context) {
+class PSPGamepadOverlayView(
+    context: Context,
+    private val previewMode: Boolean = false
+) : View(context) {
+
+    var onSelectionChanged: ((String?) -> Unit)? = null
 
     private class Control(
         val key: String,
@@ -161,9 +166,9 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
             val control = byKey[parts[0]] ?: return@forEach
             val values = parts[1].split(',')
             if (values.size != 5) return@forEach
-            control.nx = values[0].toFloatOrNull()?.coerceIn(0.02f, 0.98f) ?: control.nx
-            control.ny = values[1].toFloatOrNull()?.coerceIn(0.03f, 0.97f) ?: control.ny
-            control.scale = values[2].toFloatOrNull()?.coerceIn(0.5f, 2f) ?: control.scale
+            control.nx = values[0].toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(0.02f, 0.98f) ?: control.nx
+            control.ny = values[1].toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(0.03f, 0.97f) ?: control.ny
+            control.scale = values[2].toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(0.5f, 2f) ?: control.scale
             control.opacity = values[3].toIntOrNull()?.let {
                 if (it < 0) -1 else it.coerceIn(20, 100)
             } ?: control.opacity
@@ -364,7 +369,8 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
         val selected = selectedControlLabel() ?: "toque em um controle para selecionar"
         canvas.drawText("Editando controles — $selected", 20f * density, 34f * density, editorTextPaint)
         canvas.drawText(
-            "Arraste para mover • use o menu ⋮ para tamanho, opacidade, ocultar e concluir",
+            if (previewMode) "Arraste para mover • use a barra do editor para tamanho, opacidade e ocultar"
+            else "Arraste para mover • use o menu ⋮ para tamanho, opacidade, ocultar e concluir",
             20f * density, 56f * density, editorHintPaint
         )
     }
@@ -522,7 +528,7 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
                     analogY = 0f
                     analogCenterX = analogControl.x
                     analogCenterY = analogControl.y
-                    PSPNativeBridge.setAnalog(0f, 0f)
+                    if (!previewMode) PSPNativeBridge.setAnalog(0f, 0f)
                 }
                 release(pointerId)
                 markActive(900L)
@@ -548,6 +554,7 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
                 val target = nearestControl(x, y, includeHidden = true)
                 if (target != null) {
                     selectedKey = target.key
+                    onSelectionChanged?.invoke(selectedControlLabel())
                     dragPointerId = event.getPointerId(index)
                     dragOffsetX = target.x - x
                     dragOffsetY = target.y - y
@@ -667,7 +674,7 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
             analogX = dx / distance * scaled
             analogY = dy / distance * scaled
         }
-        PSPNativeBridge.setAnalog(analogX, analogY)
+        if (!previewMode) PSPNativeBridge.setAnalog(analogX, analogY)
     }
 
     private fun press(pointerId: Int, buttonId: Int) {
@@ -675,7 +682,7 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
         pointerButtons.put(pointerId, buttonId)
         if (!alreadyHeld) {
             pressedIds += buttonId
-            PSPNativeBridge.setButton(buttonId, true)
+            if (!previewMode) PSPNativeBridge.setButton(buttonId, true)
             vibrate()
         }
     }
@@ -690,7 +697,7 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
                 .any { pointerButtons.valueAt(it) == buttonId }
             if (!stillHeld) {
                 pressedIds -= buttonId
-                PSPNativeBridge.setButton(buttonId, false)
+                if (!previewMode) PSPNativeBridge.setButton(buttonId, false)
             }
         }
     }
@@ -702,14 +709,14 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
         }
         if (!stillHeld) {
             pressedIds -= buttonId
-            PSPNativeBridge.setButton(buttonId, false)
+            if (!previewMode) PSPNativeBridge.setButton(buttonId, false)
         }
     }
 
     fun releaseAll() {
         val ids = (0 until pointerButtons.size()).map { pointerButtons.valueAt(it) }
             .filter { it != NO_BUTTON }.toSet()
-        ids.forEach { PSPNativeBridge.setButton(it, false) }
+        if (!previewMode) ids.forEach { PSPNativeBridge.setButton(it, false) }
         pointerButtons.clear()
         pressedIds.clear()
         analogPointerId = INVALID_POINTER
@@ -717,12 +724,12 @@ class PSPGamepadOverlayView(context: Context) : View(context) {
         analogY = 0f
         analogCenterX = analogControl.x
         analogCenterY = analogControl.y
-        PSPNativeBridge.setAnalog(0f, 0f)
+        if (!previewMode) PSPNativeBridge.setAnalog(0f, 0f)
         invalidate()
     }
 
     private fun vibrate() {
-        if (vibrationIntensity <= 0) return
+        if (previewMode || vibrationIntensity <= 0) return
         val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
         if (!vibrator.hasVibrator()) return
         val amplitude = (vibrationIntensity * 2.55f).toInt().coerceIn(1, 255)

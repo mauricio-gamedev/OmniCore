@@ -27,6 +27,7 @@ import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.ToggleRow
 import com.omnicore.emulator.ui.components.TouchControlsPreview
+import com.omnicore.emulator.ui.touch.TouchEditorActivity
 import com.omnicore.emulator.ui.theme.systemAccent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -47,7 +48,6 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
     var config by remember { mutableStateOf(Ps1Settings.resolve(context)) }
     var biosCount by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
-    var editingControls by remember { mutableStateOf(false) }
     var touchOpacity by remember {
         mutableIntStateOf((InputSettings.resolve(context).touchOpacity * 100).toInt())
     }
@@ -82,13 +82,19 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
         config = Ps1Settings.resolve(context)
     }
 
+    val touchEditor = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+                        touchOpacity = (InputSettings.resolve(context).touchOpacity * 100).toInt()
+                        touchScale = (InputSettings.resolve(context).touchScale * 100).toInt()
+    }
+
     SettingsPage(
         title = "PlayStation 1",
         subtitle = "PCSX-ReARMed • CUE/BIN • CHD/PBP • BIOS opcional",
         accent = accent,
         badge = "PS1",
         onBack = onBack,
-        userScrollEnabled = !editingControls
     ) {
         item {
             SettingsSection("Preset", accent) {
@@ -201,16 +207,12 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
             SettingsSection("Controles touch", accent) {
                 TouchControlsPreview(
                     accent = accent,
-                    editing = editingControls,
-                    onEditingChange = { editingControls = it },
                     refreshKey = touchOpacity to touchScale,
-                    factory = { ctx ->
-                        GamepadOverlayView(ctx, previewMode = true)
-                            .apply { if (editingControls) toggleEditMode() }
-                    },
-                    update = { view ->
-                        val overlay = view as GamepadOverlayView
-                        if (overlay.isEditing() != editingControls) overlay.toggleEditMode()
+                    factory = { ctx -> GamepadOverlayView(ctx, previewMode = true) },
+                    onEditFullscreen = {
+                        touchEditor.launch(
+                            TouchEditorActivity.intent(context, ConsoleSystem.PLAYSTATION_1)
+                        )
                     }
                 )
                 PercentSlider("Opacidade geral", touchOpacity, 35, 100, 5, accent) {
