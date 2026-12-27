@@ -22,7 +22,7 @@ import kotlin.math.min
  */
 class N64GamepadOverlayView(
     context: Context,
-    private var config: N64InputSettings.Config
+    private val config: N64InputSettings.Config
 ) : View(context) {
 
     private data class ButtonRegion(
@@ -291,7 +291,6 @@ class N64GamepadOverlayView(
                 editPointerId = event.getPointerId(index)
                 editTargetKey = key
                 selectedKey = key
-                onSelectionChanged?.invoke(selectedControlLabel())
                 haptic()
                 postInvalidateOnAnimation()
             }
@@ -360,22 +359,13 @@ class N64GamepadOverlayView(
         postInvalidateOnAnimation()
     }
 
-    var onSelectionChanged: ((String?) -> Unit)? = null
-
-    /** Alpha 12: live config update without recreating the view. */
-    fun applyConfig(next: N64InputSettings.Config) {
-        config = next
-        rebuildLayout()
-        postInvalidateOnAnimation()
-    }
-
     fun setEditMode(enabled: Boolean) {
         if (editMode == enabled) return
         releaseAll()
         editMode = enabled
         editPointerId = INVALID_POINTER
         editTargetKey = null
-        if (!enabled) { selectedKey = null; onSelectionChanged?.invoke(null) }
+        if (!enabled) selectedKey = null
         postInvalidateOnAnimation()
     }
 

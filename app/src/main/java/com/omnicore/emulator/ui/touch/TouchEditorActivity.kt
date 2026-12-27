@@ -164,12 +164,10 @@ private fun TouchEditorScreen(system: ConsoleSystem, onClose: () -> Unit) {
             is PSPGamepadOverlayView -> view.applyControlSettings(
                 opacity, size, PSPSettings.smartOpacity(context)
             )
-            is N64GamepadOverlayView -> view.applyConfig(
-                N64InputSettings.resolve(context)
-            )
-            is PS2GamepadOverlayView -> view.applyConfig(
-                PS2InputSettings.resolve(context)
-            )
+            // N64/PS2 overlays are scope-guard protected and take an
+            // immutable config: the AndroidView below is keyed by
+            // opacity/size, so slider changes recreate them.
+            is N64GamepadOverlayView, is PS2GamepadOverlayView -> Unit
             is GamepadOverlayView -> {
                 // PS1 overlay re-reads global config on layout rebuild;
                 // toggling edit mode forces that rebuild.
@@ -233,6 +231,7 @@ private fun TouchEditorScreen(system: ConsoleSystem, onClose: () -> Unit) {
                 )
             )
     ) {
+        androidx.compose.runtime.key(if (system == ConsoleSystem.NINTENDO_64 || system == ConsoleSystem.PLAYSTATION_2) opacity to size else Unit) {
         AndroidView(
             factory = { ctx ->
                 val view: View = when (system) {
@@ -243,14 +242,12 @@ private fun TouchEditorScreen(system: ConsoleSystem, onClose: () -> Unit) {
                         }
                     ConsoleSystem.NINTENDO_64 ->
                         N64GamepadOverlayView(ctx, N64InputSettings.resolve(ctx)).apply {
-                            onSelectionChanged = { selected = it }
                             setEditMode(true)
                         }
                     ConsoleSystem.PLAYSTATION_2 ->
                         PS2GamepadOverlayView(
                             ctx, PS2InputSettings.resolve(ctx), { _, _ -> }, { _, _ -> }
                         ).apply {
-                            onSelectionChanged = { selected = it }
                             setEditMode(true)
                         }
                     else -> PSPGamepadOverlayView(ctx, previewMode = true).apply {
@@ -266,6 +263,7 @@ private fun TouchEditorScreen(system: ConsoleSystem, onClose: () -> Unit) {
             },
             modifier = Modifier.fillMaxSize()
         )
+        }
 
         // Top chrome: conclude, title/selection, per-control actions.
         Row(
@@ -303,7 +301,7 @@ private fun TouchEditorScreen(system: ConsoleSystem, onClose: () -> Unit) {
                         selected = false,
                         onClick = {
                             when (val view = overlay) {
-                                is N64GamepadOverlayView -> view.adjustSelectedScale(-0.08f)
+                                is N64GamepadOverlayView -> { view.adjustSelectedScale(-0.08f); selected = view.selectedControlLabel() }
                                 is PS2GamepadOverlayView -> view.adjustSelectedScale(-0.08f)
                                 is PSPGamepadOverlayView -> view.adjustSelectedScale(-0.1f)
                                 else -> Unit
@@ -315,7 +313,7 @@ private fun TouchEditorScreen(system: ConsoleSystem, onClose: () -> Unit) {
                         selected = false,
                         onClick = {
                             when (val view = overlay) {
-                                is N64GamepadOverlayView -> view.adjustSelectedScale(0.08f)
+                                is N64GamepadOverlayView -> { view.adjustSelectedScale(0.08f); selected = view.selectedControlLabel() }
                                 is PS2GamepadOverlayView -> view.adjustSelectedScale(0.08f)
                                 is PSPGamepadOverlayView -> view.adjustSelectedScale(0.1f)
                                 else -> Unit

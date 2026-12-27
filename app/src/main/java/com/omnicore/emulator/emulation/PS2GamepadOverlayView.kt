@@ -23,7 +23,7 @@ import kotlin.math.min
  */
 class PS2GamepadOverlayView(
     context: Context,
-    private var config: PS2InputSettings.Config,
+    private val config: PS2InputSettings.Config,
     private val onButton: (Int, Boolean) -> Unit,
     private val onAxis: (Int, Float) -> Unit
 ) : View(context) {
@@ -497,22 +497,6 @@ class PS2GamepadOverlayView(
         if (config.haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
-    var onSelectionChanged: ((String?) -> Unit)? = null
-
-    /** Alpha 12: live config update without recreating the view. */
-    fun applyConfig(next: PS2InputSettings.Config) {
-        config = next
-        rebuildLayout()
-        postInvalidateOnAnimation()
-    }
-
-    fun selectedControlLabel(): String? {
-        val key = selectedKey ?: return null
-        if (key == leftStick.key) return "Analógico esquerdo"
-        if (key == rightStick.key) return "Analógico direito"
-        return buttons.firstOrNull { it.key == key }?.label
-    }
-
     fun isEditMode(): Boolean = editMode
 
     fun setEditMode(enabled: Boolean) {
@@ -521,7 +505,7 @@ class PS2GamepadOverlayView(
         editMode = enabled
         editPointerId = INVALID_POINTER
         editTargetKey = null
-        if (!enabled) { selectedKey = null; onSelectionChanged?.invoke(null) }
+        if (!enabled) selectedKey = null
         postInvalidateOnAnimation()
     }
 
@@ -548,7 +532,6 @@ class PS2GamepadOverlayView(
                 editPointerId = event.getPointerId(i)
                 editTargetKey = key
                 selectedKey = key
-                onSelectionChanged?.invoke(selectedControlLabel())
                 haptic()
                 postInvalidateOnAnimation()
             }
