@@ -269,10 +269,7 @@ fun OmniCoreV4App() {
                         onRemove = { game -> saveSnapshot(games.filterNot { it.id == game.id }) },
                         onCheats = { game -> cheatGame = game }
                     )
-                    OmniHubScreen.SYSTEMS -> OmniSystems(
-                        games = games,
-                        onSettings = { settingsTarget = it }
-                    )
+                    OmniHubScreen.SYSTEMS -> OmniSystems(games = games)
                     OmniHubScreen.ACHIEVEMENTS -> AchievementsScreen()
                     OmniHubScreen.SETTINGS -> OmniSettings(
                         onSettings = { settingsTarget = it }
@@ -570,8 +567,7 @@ private fun OmniGameCard(
 
 @Composable
 private fun OmniSystems(
-    games: List<GameEntry>,
-    onSettings: (ConsoleSystem) -> Unit
+    games: List<GameEntry>
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -581,7 +577,7 @@ private fun OmniSystems(
         item {
             Text("Sistemas", fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineMedium)
             Text(
-                "Cada console tem sua página de configurações, com as mesmas seções na mesma ordem.",
+                "Informações e status de cada núcleo. As configurações ficam na aba Ajustes.",
                 color = OmniTextSoft
             )
         }
@@ -600,12 +596,6 @@ private fun OmniSystems(
                 ConsoleSystem.PSP -> "PPSSPP v2.0.2 • runtime :psp • OpenGL ES • savestates • CWCheat"
                 else -> "O sistema já faz parte da arquitetura/biblioteca, mas o backend ainda não foi integrado."
             }
-            val configurable = info.system in setOf(
-                ConsoleSystem.PLAYSTATION_1,
-                ConsoleSystem.NINTENDO_64,
-                ConsoleSystem.PLAYSTATION_2,
-                ConsoleSystem.PSP
-            )
             SettingsSection(info.system.displayName, accent) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -623,16 +613,6 @@ private fun OmniSystems(
                     AssistChip(onClick = {}, label = { Text(status) })
                 }
                 SectionNote(detail)
-                if (configurable) {
-                    Button(
-                        onClick = { onSettings(info.system) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent.copy(alpha = 0.22f),
-                            contentColor = accent
-                        )
-                    ) { Text("Configurar ${info.system.displayName}") }
-                }
             }
         }
     }

@@ -31,7 +31,15 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sqrt
 
-class GamepadOverlayView(context: Context) : View(context) {
+/**
+ * PS1 touch overlay. With [previewMode] it renders/edits the global
+ * layout (no per-game profile) for the settings preview; in game it
+ * keeps the per-game profile exactly as before.
+ */
+class GamepadOverlayView(
+    context: Context,
+    private val previewMode: Boolean = false
+) : View(context) {
     private data class Region(
         val key: String,
         val id: Int,
@@ -44,8 +52,10 @@ class GamepadOverlayView(context: Context) : View(context) {
 
     private val activity = context as? Activity
     private val gameKey = activity?.intent?.getStringExtra("gameId").orEmpty().ifBlank { "game" }
+    private val layoutKey: String? = if (previewMode) null else gameKey
     private val gameTitle = activity?.intent?.getStringExtra("gameTitle").orEmpty().ifBlank { "PlayStation" }
-    private var config = InputSettings.resolveForGame(context, gameKey)
+    private var config = if (previewMode) InputSettings.resolve(context)
+        else InputSettings.resolveForGame(context, gameKey)
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -213,7 +223,8 @@ class GamepadOverlayView(context: Context) : View(context) {
 
     private fun rebuildLayout(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
-        config = InputSettings.resolveForGame(context, gameKey)
+        config = if (previewMode) InputSettings.resolve(context)
+            else InputSettings.resolveForGame(context, gameKey)
         val base = min(w, h).toFloat()
         val presetScale = when (config.overlayPreset) {
             InputSettings.OverlayPreset.CLEAN -> 0.92f
@@ -232,10 +243,10 @@ class GamepadOverlayView(context: Context) : View(context) {
             defaults[key] ?: (fallbackX to fallbackY)
 
         val analogDefault = xy("analog", 0.145f, 0.73f)
-        val analog = InputSettings.resolveControlPosition(context, "analog", analogDefault.first, analogDefault.second, gameKey)
+        val analog = InputSettings.resolveControlPosition(context, "analog", analogDefault.first, analogDefault.second, layoutKey)
         analogCx = w * analog.x
         analogCy = h * analog.y
-        val analogScale = InputSettings.resolveControlScale(context, "analog", gameKey)
+        val analogScale = InputSettings.resolveControlScale(context, "analog", layoutKey)
         analogRadius = base * 0.105f * scale * analogScale
         if (analogPointerId == -1) {
             analogKnobX = analogCx
@@ -244,8 +255,8 @@ class GamepadOverlayView(context: Context) : View(context) {
 
         fun make(key: String, id: Int, label: String, fx: Float, fy: Float, radius: Float, wide: Boolean = false): Region {
             val d = xy(key, fx, fy)
-            val saved = InputSettings.resolveControlPosition(context, key, d.first, d.second, gameKey)
-            val individualScale = InputSettings.resolveControlScale(context, key, gameKey)
+            val saved = InputSettings.resolveControlPosition(context, key, d.first, d.second, layoutKey)
+            val individualScale = InputSettings.resolveControlScale(context, key, layoutKey)
             return Region(key, id, label, w * saved.x, h * saved.y, radius * individualScale, wide)
         }
 
@@ -405,7 +416,7 @@ class GamepadOverlayView(context: Context) : View(context) {
         val info = if (selected == null) {
             "Toque ou arraste um controle para selecioná-lo"
         } else {
-            val scale = (InputSettings.resolveControlScale(context, selected, gameKey) * 100f).toInt()
+            val scale = (InputSettings.resolveControlScale(context, selected, layoutKey) * 100f).toInt()
             "Selecionado: ${selected.replace('_', ' ').uppercase()} • tamanho $scale%"
         }
         canvas.drawText(info, width * 0.5f, height * 0.225f, textPaint)
@@ -627,8 +638,8 @@ class GamepadOverlayView(context: Context) : View(context) {
                 return true
             }
             if (editorButtonRect(2).contains(actionX, actionY)) {
-                InputSettings.resetControlPositions(context, gameKey)
-                InputSettings.resetControlScales(context, gameKey)
+                InputSettings.resetControlPositions(context, layoutKey)
+                InputSettings.resetControlScales(context, layoutKey)
                 selectedEditKey = null
                 rebuildLayout(width, height)
                 showToast("Layout e tamanhos deste jogo restaurados")
@@ -790,7 +801,7 @@ class GamepadOverlayView(context: Context) : View(context) {
                     showLabels = preset == InputSettings.OverlayPreset.STANDARD
                 )
                 persistGameConfig()
-                InputSettings.resetControlPositions(context, gameKey)
+                InputSettings.resetControlPositions(context, layoutKey)
                 rebuildLayout(width, height)
                 dialog.dismiss()
                 showToast("Layout ${preset.label} aplicado a este jogo")
@@ -961,6 +972,7 @@ class GamepadOverlayView(context: Context) : View(context) {
     }
 
     private fun persistGameConfig() {
+        if (previewMode) return
         InputSettings.saveGameConfig(context, gameKey, config)
     }
 
@@ -970,9 +982,9 @@ class GamepadOverlayView(context: Context) : View(context) {
             showToast("Toque em um controle primeiro")
             return
         }
-        val current = InputSettings.resolveControlScale(context, key, gameKey)
+        val current = InputSettings.resolveControlScale(context, key, layoutKey)
         val next = (current + delta).coerceIn(0.65f, 1.45f)
-        InputSettings.saveControlScale(context, key, next, gameKey)
+        InputSettings.saveControlScale(context, key, next, layoutKey)
         rebuildLayout(width, height)
         scheduleRedraw()
     }
@@ -1020,10 +1032,10 @@ class GamepadOverlayView(context: Context) : View(context) {
         val key = editTargetKey ?: return
         if (width <= 0 || height <= 0) return
         if (key == "analog") {
-            InputSettings.saveControlPosition(context, key, analogCx / width, analogCy / height, gameKey)
+            InputSettings.saveControlPosition(context, key, analogCx / width, analogCy / height, layoutKey)
         } else {
             val region = regions.firstOrNull { it.key == key } ?: return
-            InputSettings.saveControlPosition(context, key, region.cx / width, region.cy / height, gameKey)
+            InputSettings.saveControlPosition(context, key, region.cx / width, region.cy / height, layoutKey)
         }
     }
 

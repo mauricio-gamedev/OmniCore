@@ -14,8 +14,8 @@ android {
         applicationId = "com.omnicore.emulator"
         minSdk = 26
         targetSdk = 36
-        versionCode = 62
-        versionName = "0.12.0-alpha10"
+        versionCode = 63
+        versionName = "0.12.0-alpha11"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

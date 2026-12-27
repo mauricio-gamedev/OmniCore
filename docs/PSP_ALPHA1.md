@@ -202,3 +202,18 @@ pre-V4 UIs were removed. CI/device validation pending.
 Dead pre-V4 UIs (`OmniCoreApp.kt`, `OmniCoreV3App.kt`) were removed in
 the same change; the V4 hub is the only shell.
 CI fix: shared-component accent argument on two settings rows.
+
+## Alpha 11: Sistemas info-only + live touch preview
+
+Device feedback on Alpha 10: Sistemas duplicated the Ajustes entries.
+Alpha 11 makes Sistemas information/status only (core, state, library
+count, technical detail; the stale "Play! PS2" name now reads
+PCSX2 / ARMSX2) and keeps configuration solely under Ajustes. Every
+core settings page gains a live 16:9 touch-controls preview hosting
+the real in-game overlay: size/opacity/preset changes reflect
+immediately, and "Editar posição" drags controls outside the game,
+persisting through the same layout preferences used in game (PSP
+`control_layout_v2`, PS2/N64 layout position/scale keys, PS1 global
+control position/scale keys via a preview mode that never touches
+per-game profiles). Page scroll locks while editing. No persistence
+keys changed. CI/device validation pending.

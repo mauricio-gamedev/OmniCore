@@ -33,7 +33,9 @@ import com.omnicore.emulator.model.ConsoleSystem
 import com.omnicore.emulator.ui.components.SectionNote
 import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
+import com.omnicore.emulator.emulation.PS2GamepadOverlayView
 import com.omnicore.emulator.ui.components.ToggleRow
+import com.omnicore.emulator.ui.components.TouchControlsPreview
 import com.omnicore.emulator.ui.theme.systemAccent
 
 /**
@@ -51,6 +53,7 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
     var config by remember { mutableStateOf(PS2Settings.resolve(context)) }
     var input by remember { mutableStateOf(PS2InputSettings.resolve(context)) }
     var bios by remember { mutableStateOf(PS2BiosManager.read(context)) }
+    var editingControls by remember { mutableStateOf(false) }
 
     val biosPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) bios = PS2BiosManager.save(context, uri)
@@ -76,7 +79,8 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
         subtitle = "PCSX2 / ARMSX2 • runtime isolado :ps2",
         accent = accent,
         badge = "PS2",
-        onBack = onBack
+        onBack = onBack,
+        userScrollEnabled = !editingControls
     ) {
                 item {
                     SettingsSection("Extras · Perfil do aparelho", accent) {
@@ -238,6 +242,19 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
 
                 item {
                     SettingsSection("Controles touch", accent) {
+                    TouchControlsPreview(
+                        accent = accent,
+                        editing = editingControls,
+                        onEditingChange = { editingControls = it },
+                        refreshKey = input,
+                        factory = { ctx ->
+                            PS2GamepadOverlayView(ctx, input, { _, _ -> }, { _, _ -> })
+                                .apply { setEditMode(editingControls) }
+                        },
+                        update = { view ->
+                            (view as PS2GamepadOverlayView).setEditMode(editingControls)
+                        }
+                    )
                     Text(
                         "Dois analógicos, D-pad, □ △ ○ ✕, L1/L2/R1/R2, L3/R3, Start e Select com multitouch independente.",
                         style = MaterialTheme.typography.bodySmall
