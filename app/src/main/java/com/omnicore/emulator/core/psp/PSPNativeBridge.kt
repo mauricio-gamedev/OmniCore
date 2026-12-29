@@ -51,7 +51,8 @@ object PSPNativeBridge {
         systemDir: String,
         saveDir: String,
         internalResolution: Int = 1,
-        coreOptions: String = ""
+        coreOptions: String = "",
+        surfaceGeneration: Long = 0L
     ): StartResult {
         if (!runtimeLoaded) {
             return StartResult(0L, "Runtime PSP indisponível neste pacote.")
@@ -68,7 +69,7 @@ object PSPNativeBridge {
         val generation = try {
             nativeStart(
                 surface, romPath, systemDir, saveDir,
-                internalResolution.coerceIn(1, 2), coreOptions
+                internalResolution.coerceIn(1, 2), coreOptions, surfaceGeneration
             )
         } catch (error: Throwable) {
             val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
@@ -146,9 +147,9 @@ object PSPNativeBridge {
     }
 
     /** Queues surface detach; the session stays alive, paused. */
-    fun detachSurface(generation: Long) {
+    fun detachSurface(generation: Long, surfaceGeneration: Long = 0L) {
         if (runtimeLoaded && generation != 0L) {
-            runCatching { nativeDetachSurface(generation) }
+            runCatching { nativeDetachSurface(generation, surfaceGeneration) }
         }
     }
 
@@ -301,11 +302,11 @@ object PSPNativeBridge {
     private external fun nativeRuntimeInfo(): String
     private external fun nativeStart(
         surface: Surface, romPath: String, systemDir: String, saveDir: String,
-        internalResolution: Int, coreOptions: String
+        internalResolution: Int, coreOptions: String, surfaceGeneration: Long
     ): Long
     private external fun nativeAttachSurface(surface: Surface, generation: Long, surfaceGeneration: Long): Boolean
     private external fun nativeAttachStatus(generation: Long): String
-    private external fun nativeDetachSurface(generation: Long)
+    private external fun nativeDetachSurface(generation: Long, surfaceGeneration: Long)
     private external fun nativeUpdateCoreOptions(generation: Long, coreOptions: String)
     private external fun nativePerfStats(): String
     private external fun nativeStop(generation: Long)

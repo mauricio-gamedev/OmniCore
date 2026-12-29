@@ -412,7 +412,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         systemDir = paths.system.absolutePath,
                         saveDir = paths.saves.absolutePath,
                         internalResolution = smartProfile.internalResolution,
-                        coreOptions = gfxConfig.coreOptions(smartProfile.internalResolution)
+                        coreOptions = gfxConfig.coreOptions(smartProfile.internalResolution),
+                        surfaceGeneration = startSurfaceGen.toLong()
                     )
                     generation = startResult.generation
                     startMessage = startResult.message
@@ -439,10 +440,13 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 // session alive instead of stopping and reloading.
                 if (!surfaceReady || surfaceGeneration != startSurfaceGen) {
                     attachedSurfaceGeneration = -1
-                    if (!surfaceReady) PSPNativeBridge.detachSurface(generation)
+                    if (!surfaceReady) {
+                        PSPNativeBridge.detachSurface(generation, surfaceGeneration.toLong())
+                    }
                 } else {
-                    // startSession() already attached this exact surface via initEgl().
-                    attachedSurfaceGeneration = startSurfaceGen
+                    // Wait for the native emulation loop to confirm the first
+                    // eglSwapBuffers before marking this surface attached.
+                    attachedSurfaceGeneration = -1
                 }
                 // Belt and braces: reapply through the libretro API
                 // only after the core had time to finish booting, so
@@ -483,8 +487,13 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 started = generation != 0L
                 if (started) {
                     startFailed = false
-                    // Only reattach if a DIFFERENT surface arrived while booting.
-                    if (surfaceReady && surfaceGeneration != attachedSurfaceGeneration) {
+                    if (surfaceReady && surfaceGeneration == startSurfaceGen &&
+                        attachedSurfaceGeneration != startSurfaceGen
+                    ) {
+                        pendingAttachSurfaceGeneration = startSurfaceGen
+                        handler.removeCallbacks(statusPoll)
+                        handler.postDelayed(statusPoll, ATTACH_POLL_MS)
+                    } else if (surfaceReady && surfaceGeneration != attachedSurfaceGeneration) {
                         attachSurfaceIfNeeded(surfaceView.holder.surface)
                     }
                 } else {
@@ -795,7 +804,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         // surface but must NOT stop the core: detach and pause, keep
         // the session alive. Only a real exit (onDestroy) stops it.
         if (started && !destroyed && !isFinishing) {
-            PSPNativeBridge.detachSurface(sessionGeneration)
+            PSPNativeBridge.detachSurface(sessionGeneration, surfaceGeneration.toLong())
             setPausedNative(true)
         }
         PSPNativeBridge.releasePhysicalInput()

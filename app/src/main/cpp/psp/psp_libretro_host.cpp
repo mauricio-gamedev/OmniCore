@@ -133,7 +133,8 @@ bool LibretroHost::isCurrentSession(std::uint64_t generation) const {
         generation == sessionGeneration_.load(std::memory_order_acquire);
 }
 
-std::uint64_t LibretroHost::start(ANativeWindow* window, RuntimeConfig config) {
+std::uint64_t LibretroHost::start(ANativeWindow* window, RuntimeConfig config,
+                                  std::uint64_t initialSurfaceGeneration) {
     // One lifecycle transition at a time, across Activities: the old
     // code let a previous Activity's async stop() join thread_ while a
     // new Activity's start() assigned it, which is undefined behaviour
@@ -171,8 +172,11 @@ std::uint64_t LibretroHost::start(ANativeWindow* window, RuntimeConfig config) {
         pendingWindow_ = nullptr;
         pendingSurfaceGeneration_ = 0;
         detachPending_ = false;
-        attachState_ = AttachState::Idle;
-        attachResultSurfaceGeneration_ = 0;
+        pendingDetachSurfaceGeneration_ = 0;
+        initialSurfaceGeneration_ = initialSurfaceGeneration;
+        lastSurfaceGeneration_ = initialSurfaceGeneration;
+        attachState_ = AttachState::Pending;
+        attachResultSurfaceGeneration_ = initialSurfaceGeneration;
         lastAttachEglError_ = EGL_SUCCESS;
         lastAttachError_.clear();
     }
@@ -245,6 +249,9 @@ void LibretroHost::stopLocked() {
         pendingWindow_ = nullptr;
         pendingSurfaceGeneration_ = 0;
         detachPending_ = false;
+        pendingDetachSurfaceGeneration_ = 0;
+        initialSurfaceGeneration_ = 0;
+        lastSurfaceGeneration_ = 0;
         attachState_ = AttachState::Idle;
         attachResultSurfaceGeneration_ = 0;
         lastAttachEglError_ = EGL_SUCCESS;
@@ -260,10 +267,18 @@ bool LibretroHost::attachSurface(ANativeWindow* window, std::uint64_t generation
     }
     ANativeWindow_acquire(window);
     std::lock_guard<std::mutex> lock(surfaceMutex_);
+    if (surfaceGeneration != 0 && surfaceGeneration < lastSurfaceGeneration_) {
+        ANativeWindow_release(window);
+        return false;
+    }
     if (pendingWindow_) ANativeWindow_release(pendingWindow_);
     pendingWindow_ = window;
     pendingSurfaceGeneration_ = surfaceGeneration;
     detachPending_ = false;
+    pendingDetachSurfaceGeneration_ = 0;
+    if (surfaceGeneration >= lastSurfaceGeneration_) {
+        lastSurfaceGeneration_ = surfaceGeneration;
+    }
     attachState_ = AttachState::Pending;
     attachResultSurfaceGeneration_ = surfaceGeneration;
     lastAttachEglError_ = EGL_SUCCESS;
@@ -271,13 +286,25 @@ bool LibretroHost::attachSurface(ANativeWindow* window, std::uint64_t generation
     return true;
 }
 
-void LibretroHost::detachSurface(std::uint64_t generation) {
+void LibretroHost::detachSurface(std::uint64_t generation,
+                                 std::uint64_t surfaceGeneration) {
     if (!isCurrentSession(generation)) return;
     std::lock_guard<std::mutex> lock(surfaceMutex_);
+    if (surfaceGeneration != 0 && surfaceGeneration < lastSurfaceGeneration_) {
+        return;
+    }
+    if (surfaceGeneration == 0 && pendingWindow_ != nullptr) {
+        return;
+    }
     if (pendingWindow_) ANativeWindow_release(pendingWindow_);
     pendingWindow_ = nullptr;
     pendingSurfaceGeneration_ = 0;
     detachPending_ = true;
+    pendingDetachSurfaceGeneration_ = surfaceGeneration;
+    if (surfaceGeneration >= lastSurfaceGeneration_) {
+        lastSurfaceGeneration_ = surfaceGeneration;
+        attachResultSurfaceGeneration_ = surfaceGeneration;
+    }
 }
 
 std::string LibretroHost::attachStatus(std::uint64_t generation) const {
@@ -300,6 +327,7 @@ std::string LibretroHost::attachStatus(std::uint64_t generation) const {
 void LibretroHost::processSurfaceRequests() {
     ANativeWindow* attachWindow = nullptr;
     std::uint64_t requestSurfaceGen = 0;
+    std::uint64_t requestDetachGen = 0;
     bool detach = false;
     {
         std::lock_guard<std::mutex> lock(surfaceMutex_);
@@ -308,13 +336,15 @@ void LibretroHost::processSurfaceRequests() {
         pendingWindow_ = nullptr;
         pendingSurfaceGeneration_ = 0;
         detach = detachPending_;
+        requestDetachGen = pendingDetachSurfaceGeneration_;
         detachPending_ = false;
+        pendingDetachSurfaceGeneration_ = 0;
     }
     if (!attachWindow && !detach) return;
     auto isStaleAttach = [this, requestSurfaceGen]() {
         std::lock_guard<std::mutex> lock(surfaceMutex_);
         return pendingWindow_ != nullptr || detachPending_ ||
-            requestSurfaceGen < attachResultSurfaceGeneration_;
+            requestSurfaceGen < lastSurfaceGeneration_;
     };
     if (display_ == EGL_NO_DISPLAY || eglContext_ == EGL_NO_CONTEXT) {
         bool shouldPause = !attachWindow;
@@ -322,7 +352,7 @@ void LibretroHost::processSurfaceRequests() {
             ANativeWindow_release(attachWindow);
             std::lock_guard<std::mutex> lock(surfaceMutex_);
             if (pendingWindow_ == nullptr && !detachPending_ &&
-                requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                requestSurfaceGen >= lastSurfaceGeneration_) {
                 attachState_ = AttachState::Failed;
                 attachResultSurfaceGeneration_ = requestSurfaceGen;
                 lastAttachEglError_ = EGL_NOT_INITIALIZED;
@@ -335,11 +365,20 @@ void LibretroHost::processSurfaceRequests() {
     }
 
     if (detach && !attachWindow) {
+        {
+            std::lock_guard<std::mutex> lock(surfaceMutex_);
+            if (pendingWindow_ != nullptr ||
+                (requestDetachGen != 0 && requestDetachGen < lastSurfaceGeneration_)) {
+                return;
+            }
+        }
         if (!surfaceAttached_.load(std::memory_order_acquire) &&
             eglSurface_ == EGL_NO_SURFACE) {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
-            if (pendingWindow_ == nullptr && !detachPending_) {
+            if (pendingWindow_ == nullptr && !detachPending_ &&
+                (requestDetachGen == 0 || requestDetachGen >= lastSurfaceGeneration_)) {
                 attachState_ = AttachState::Detached;
+                if (requestDetachGen != 0) attachResultSurfaceGeneration_ = requestDetachGen;
             }
             return;
         }
@@ -373,8 +412,10 @@ void LibretroHost::processSurfaceRequests() {
         }
         {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
-            if (pendingWindow_ == nullptr && !detachPending_) {
+            if (pendingWindow_ == nullptr && !detachPending_ &&
+                (requestDetachGen == 0 || requestDetachGen >= lastSurfaceGeneration_)) {
                 attachState_ = AttachState::Detached;
+                if (requestDetachGen != 0) attachResultSurfaceGeneration_ = requestDetachGen;
                 lastAttachEglError_ = EGL_SUCCESS;
                 lastAttachError_.clear();
             }
@@ -395,6 +436,10 @@ void LibretroHost::processSurfaceRequests() {
             presentFrame();
             if (eglSwapBuffers(display_, eglSurface_) != EGL_TRUE) {
                 const EGLint swapErr = eglGetError();
+                if (isStaleAttach()) {
+                    ANativeWindow_release(attachWindow);
+                    return;
+                }
                 if (pbufferSurface_ == EGL_NO_SURFACE && eglConfig_ != nullptr) {
                     const EGLint pbufferAttributes[] = {
                         EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE
@@ -420,7 +465,7 @@ void LibretroHost::processSurfaceRequests() {
                 {
                     std::lock_guard<std::mutex> lock(surfaceMutex_);
                     if (pendingWindow_ == nullptr && !detachPending_ &&
-                        requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                        requestSurfaceGen >= lastSurfaceGeneration_) {
                         isCurrent = true;
                         attachState_ = AttachState::Failed;
                         attachResultSurfaceGeneration_ = requestSurfaceGen;
@@ -443,7 +488,7 @@ void LibretroHost::processSurfaceRequests() {
         {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
             if (pendingWindow_ == nullptr && !detachPending_ &&
-                requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                requestSurfaceGen >= lastSurfaceGeneration_) {
                 attachState_ = AttachState::Attached;
                 attachResultSurfaceGeneration_ = requestSurfaceGen;
                 lastAttachEglError_ = EGL_SUCCESS;
@@ -489,7 +534,7 @@ void LibretroHost::processSurfaceRequests() {
         {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
             if (pendingWindow_ == nullptr && !detachPending_ &&
-                requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                requestSurfaceGen >= lastSurfaceGeneration_) {
                 isCurrent = true;
                 attachState_ = AttachState::Failed;
                 attachResultSurfaceGeneration_ = requestSurfaceGen;
@@ -526,7 +571,7 @@ void LibretroHost::processSurfaceRequests() {
         {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
             if (pendingWindow_ == nullptr && !detachPending_ &&
-                requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                requestSurfaceGen >= lastSurfaceGeneration_) {
                 isCurrent = true;
                 attachState_ = AttachState::Failed;
                 attachResultSurfaceGeneration_ = requestSurfaceGen;
@@ -551,7 +596,7 @@ void LibretroHost::processSurfaceRequests() {
         {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
             if (pendingWindow_ == nullptr && !detachPending_ &&
-                requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                requestSurfaceGen >= lastSurfaceGeneration_) {
                 isCurrent = true;
                 attachState_ = AttachState::Failed;
                 attachResultSurfaceGeneration_ = requestSurfaceGen;
@@ -603,13 +648,44 @@ void LibretroHost::processSurfaceRequests() {
     }
     EGLSurface oldSurface = eglSurface_;
     ANativeWindow* oldWindow = window_;
-    eglSurface_ = newSurface;
-    window_ = attachWindow;
     // Show the last rendered frame and confirm the first swap before
-    // releasing the pbuffer or publishing AttachState::Attached.
-    presentFrame();
-    if (eglSwapBuffers(display_, eglSurface_) != EGL_TRUE) {
+    // committing eglSurface_/window_, releasing the pbuffer, or publishing
+    // AttachState::Attached.
+    presentFrame(newSurface);
+    if (eglSwapBuffers(display_, newSurface) != EGL_TRUE) {
         const EGLint swapErr = eglGetError();
+        if (isStaleAttach()) {
+            const bool restoredOld =
+                oldSurface != EGL_NO_SURFACE &&
+                eglMakeCurrent(display_, oldSurface, oldSurface, eglContext_) == EGL_TRUE;
+            if (!restoredOld) {
+                if (pbufferSurface_ == EGL_NO_SURFACE && eglConfig_ != nullptr) {
+                    const EGLint pbufferAttributes[] = {
+                        EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE
+                    };
+                    pbufferSurface_ = eglCreatePbufferSurface(
+                        display_, eglConfig_, pbufferAttributes);
+                }
+                if (pbufferSurface_ != EGL_NO_SURFACE) {
+                    eglMakeCurrent(display_, pbufferSurface_, pbufferSurface_, eglContext_);
+                } else {
+                    eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                }
+                if (oldSurface != EGL_NO_SURFACE) {
+                    eglDestroySurface(display_, oldSurface);
+                    eglSurface_ = EGL_NO_SURFACE;
+                }
+                if (oldWindow) {
+                    ANativeWindow_release(oldWindow);
+                    window_ = nullptr;
+                }
+                surfaceAttached_.store(false, std::memory_order_release);
+                firstSwapConfirmed_ = false;
+            }
+            eglDestroySurface(display_, newSurface);
+            ANativeWindow_release(attachWindow);
+            return;
+        }
         if (pbufferSurface_ == EGL_NO_SURFACE && eglConfig_ != nullptr) {
             const EGLint pbufferAttributes[] = {
                 EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE
@@ -634,7 +710,7 @@ void LibretroHost::processSurfaceRequests() {
         {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
             if (pendingWindow_ == nullptr && !detachPending_ &&
-                requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                requestSurfaceGen >= lastSurfaceGeneration_) {
                 isCurrent = true;
                 attachState_ = AttachState::Failed;
                 attachResultSurfaceGeneration_ = requestSurfaceGen;
@@ -651,8 +727,54 @@ void LibretroHost::processSurfaceRequests() {
         logLifecycle("attach", sessionGeneration_.load(std::memory_order_acquire), false);
         return;
     }
+    bool committed = false;
+    {
+        std::lock_guard<std::mutex> lock(surfaceMutex_);
+        if (pendingWindow_ == nullptr && !detachPending_ &&
+            requestSurfaceGen >= lastSurfaceGeneration_) {
+            committed = true;
+            attachState_ = AttachState::Attached;
+            attachResultSurfaceGeneration_ = requestSurfaceGen;
+            lastAttachEglError_ = EGL_SUCCESS;
+            lastAttachError_.clear();
+        }
+    }
+    if (!committed) {
+        const bool restoredOld =
+            oldSurface != EGL_NO_SURFACE &&
+            eglMakeCurrent(display_, oldSurface, oldSurface, eglContext_) == EGL_TRUE;
+        if (!restoredOld) {
+            if (pbufferSurface_ == EGL_NO_SURFACE && eglConfig_ != nullptr) {
+                const EGLint pbufferAttributes[] = {
+                    EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE
+                };
+                pbufferSurface_ = eglCreatePbufferSurface(
+                    display_, eglConfig_, pbufferAttributes);
+            }
+            if (pbufferSurface_ != EGL_NO_SURFACE) {
+                eglMakeCurrent(display_, pbufferSurface_, pbufferSurface_, eglContext_);
+            } else {
+                eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            }
+            if (oldSurface != EGL_NO_SURFACE) {
+                eglDestroySurface(display_, oldSurface);
+                eglSurface_ = EGL_NO_SURFACE;
+            }
+            if (oldWindow) {
+                ANativeWindow_release(oldWindow);
+                window_ = nullptr;
+            }
+            surfaceAttached_.store(false, std::memory_order_release);
+            firstSwapConfirmed_ = false;
+        }
+        eglDestroySurface(display_, newSurface);
+        ANativeWindow_release(attachWindow);
+        return;
+    }
+    eglSurface_ = newSurface;
+    window_ = attachWindow;
     firstSwapConfirmed_ = true;
-    if (pbufferSurface_ != EGL_NO_SURFACE && !isStaleAttach()) {
+    if (pbufferSurface_ != EGL_NO_SURFACE) {
         // The window surface is current now; the detach pbuffer can go.
         eglDestroySurface(display_, pbufferSurface_);
         pbufferSurface_ = EGL_NO_SURFACE;
@@ -660,16 +782,6 @@ void LibretroHost::processSurfaceRequests() {
     if (oldSurface != EGL_NO_SURFACE) eglDestroySurface(display_, oldSurface);
     if (oldWindow) ANativeWindow_release(oldWindow);
     surfaceAttached_.store(true, std::memory_order_release);
-    {
-        std::lock_guard<std::mutex> lock(surfaceMutex_);
-        if (pendingWindow_ == nullptr && !detachPending_ &&
-            requestSurfaceGen >= attachResultSurfaceGeneration_) {
-            attachState_ = AttachState::Attached;
-            attachResultSurfaceGeneration_ = requestSurfaceGen;
-            lastAttachEglError_ = EGL_SUCCESS;
-            lastAttachError_.clear();
-        }
-    }
     resetPerfWindow();
     logLifecycle("attach", sessionGeneration_.load(std::memory_order_acquire), true);
 }
@@ -1161,16 +1273,18 @@ bool LibretroHost::initPresenter() {
     return true;
 }
 
-void LibretroHost::presentFrame() {
+void LibretroHost::presentFrame(EGLSurface targetSurface) {
+    const EGLSurface surface =
+        targetSurface != EGL_NO_SURFACE ? targetSurface : eglSurface_;
     if (presenterProgram_ == 0 || coreFramebuffer_ == 0 || coreTexture_ == 0 ||
-        display_ == EGL_NO_DISPLAY || eglSurface_ == EGL_NO_SURFACE) {
+        display_ == EGL_NO_DISPLAY || surface == EGL_NO_SURFACE) {
         return;
     }
 
     EGLint surfaceWidth = 0;
     EGLint surfaceHeight = 0;
-    if (eglQuerySurface(display_, eglSurface_, EGL_WIDTH, &surfaceWidth) != EGL_TRUE ||
-        eglQuerySurface(display_, eglSurface_, EGL_HEIGHT, &surfaceHeight) != EGL_TRUE ||
+    if (eglQuerySurface(display_, surface, EGL_WIDTH, &surfaceWidth) != EGL_TRUE ||
+        eglQuerySurface(display_, surface, EGL_HEIGHT, &surfaceHeight) != EGL_TRUE ||
         surfaceWidth <= 0 || surfaceHeight <= 0) {
         return;
     }
@@ -1984,7 +2098,18 @@ void LibretroHost::run() {
                         havePreviousFrame = false;
                         continue;
                     }
-                    firstSwapConfirmed_ = true;
+                    if (!firstSwapConfirmed_) {
+                        firstSwapConfirmed_ = true;
+                        std::lock_guard<std::mutex> lock(surfaceMutex_);
+                        if (pendingWindow_ == nullptr && !detachPending_ &&
+                            initialSurfaceGeneration_ == lastSurfaceGeneration_ &&
+                            attachState_ == AttachState::Pending) {
+                            attachState_ = AttachState::Attached;
+                            attachResultSurfaceGeneration_ = initialSurfaceGeneration_;
+                            lastAttachEglError_ = EGL_SUCCESS;
+                            lastAttachError_.clear();
+                        }
+                    }
                 } else {
                     havePreviousFrame = false;
                     continue;
