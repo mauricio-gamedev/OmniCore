@@ -644,7 +644,10 @@ class GamepadOverlayView(
                 InputSettings.resetControlScales(context, layoutKey)
                 selectedEditKey = null
                 rebuildLayout(width, height)
-                showToast("Layout e tamanhos deste jogo restaurados")
+                showToast(
+                    if (previewMode) "Layout e tamanhos globais restaurados"
+                    else "Layout e tamanhos deste jogo restaurados"
+                )
                 return true
             }
             if (editorButtonRect(3).contains(actionX, actionY)) {

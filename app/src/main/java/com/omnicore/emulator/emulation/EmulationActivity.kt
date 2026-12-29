@@ -71,6 +71,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private var thermalMonitor: ThermalMonitor? = null
     private var lastRuntimeMessage = ""
     private var biosLabel = "HLE"
+    private var lastFpsLabel = "-- FPS"
 
     private val physicalTankAssist = TankMovementAssist()
     private var physicalTankButtons: Set<Int> = emptySet()
@@ -96,7 +97,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 val text = NativeBridge.lastMessage()
                 fpsView.visibility = if (showFps) View.VISIBLE else View.GONE
                 if (showFps) {
-                    fpsView.text = extractFpsLabel(text)
+                    extractFpsLabel(text)?.let { lastFpsLabel = it }
+                    fpsView.text = lastFpsLabel
                 }
                 if (text.isNotBlank()) {
                     if (text != lastRuntimeMessage) {
@@ -272,8 +274,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             .show()
     }
 
-    private fun extractFpsLabel(message: String): String {
-        val match = FPS_REGEX.find(message) ?: return "-- FPS"
+    private fun extractFpsLabel(message: String): String? {
+        val match = FPS_PAIR_REGEX.find(message) ?: FPS_REGEX.find(message) ?: return null
         return "${match.groupValues[1].replace(',', '.')} FPS"
     }
 
@@ -934,6 +936,11 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        // libretro_host_v7.cpp emits: "RUN OK • <hostFps>/<nominalFps> fps • ..."
+        private val FPS_PAIR_REGEX = Regex(
+            """([0-9]+(?:[.,][0-9]+)?)\s*/\s*[0-9]+(?:[.,][0-9]+)?\s*FPS""",
+            RegexOption.IGNORE_CASE
+        )
         private val FPS_REGEX = Regex("""([0-9]+(?:[.,][0-9]+)?)\s*FPS""", RegexOption.IGNORE_CASE)
         private const val COPY_BUFFER_BYTES = 2 * 1024 * 1024
         private const val PHYSICAL_TANK_FRAME_MS = 16L
