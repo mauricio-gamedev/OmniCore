@@ -108,7 +108,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         perfHandler = Handler(perfThread.looper)
 
         currentGame = gameFromIntent() ?: run {
-            Toast.makeText(this, "Imagem PlayStation 2 inválida.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Dados da imagem PlayStation 2 ausentes ou incompletos.", Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -306,7 +306,13 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                         startPerfSampler()
                     }
                     is PS2Backend.BootResult.Rejected -> {
-                        showFatalDialog("Boot PS2 rejeitado", result.reason)
+                        if (result.reason.contains("surface is not ready", ignoreCase = true) ||
+                            result.reason.contains("surface not ready", ignoreCase = true)
+                        ) {
+                            // Transient: wait for the next surfaceCreated/surfaceChanged to retry attemptBoot().
+                        } else {
+                            showFatalDialog("Boot PS2 rejeitado", result.reason)
+                        }
                     }
                     is PS2Backend.BootResult.Failed -> {
                         showFatalDialog("Falha ao iniciar PS2", result.reason)

@@ -31,11 +31,11 @@ import com.omnicore.emulator.settings.N64InputSettings
 import com.omnicore.emulator.settings.N64PerformanceProfile
 import com.omnicore.emulator.settings.N64Settings
 import com.omnicore.emulator.model.ConsoleSystem
+import com.omnicore.emulator.ui.components.CollapsibleSettingsSection
 import com.omnicore.emulator.ui.components.SectionNote
 import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.ui.components.SystemSettingsTabs
-import com.omnicore.emulator.emulation.N64GamepadOverlayView
 import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.ToggleRow
 import com.omnicore.emulator.ui.components.TouchControlsPreview
@@ -55,7 +55,6 @@ fun N64SettingsScreen(onBack: () -> Unit) {
         )
     }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var previewRefresh by remember { mutableIntStateOf(0) }
 
     fun refreshCore() { config = N64Settings.resolve(context) }
     fun saveCore(next: N64Settings.Config) {
@@ -72,7 +71,6 @@ fun N64SettingsScreen(onBack: () -> Unit) {
         ActivityResultContracts.StartActivityForResult()
     ) {
         input = N64InputSettings.resolve(context)
-        previewRefresh++
     }
 
     SettingsPage(
@@ -222,52 +220,12 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                     SettingsSection("Controles touch", accent) {
                     TouchControlsPreview(
                         accent = accent,
-                        refreshKey = input,
-                        refreshTrigger = previewRefresh,
-                        factory = { ctx -> N64GamepadOverlayView(ctx, input) },
                         onEditFullscreen = {
                             touchEditor.launch(
                                 TouchEditorActivity.intent(context, ConsoleSystem.NINTENDO_64)
                             )
                         }
                     )
-                    Text("Botões N64 completos com multitouch.", style = MaterialTheme.typography.bodySmall)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(N64InputSettings.CButtonMode.entries) { mode ->
-                            FilterChip(
-                                selected = input.cButtonMode == mode,
-                                onClick = { saveInput(input.copy(cButtonMode = mode)) },
-                                label = { Text(mode.label) }
-                            )
-                        }
-                    }
-                    Text("Smart Analog", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-                    Text(
-                        "Inteligente mantém o analógico N64 normal, ativa setas quando o D-pad está oculto e também usa perfis de compatibilidade para jogos digitais conhecidos. Use Analógico → D-pad para forçar esse comportamento.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(N64InputSettings.SmartAnalogMode.entries) { mode ->
-                            FilterChip(
-                                selected = input.smartAnalogMode == mode,
-                                onClick = { saveInput(input.copy(smartAnalogMode = mode)) },
-                                label = { Text(mode.label) }
-                            )
-                        }
-                    }
-                    }
-                }
-                item {
-                    SettingsSection("Controles touch · Overlay", accent) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(N64InputSettings.OverlayPreset.entries) { preset ->
-                            FilterChip(
-                                selected = input.overlayPreset == preset,
-                                onClick = { saveInput(input.copy(overlayPreset = preset)) },
-                                label = { Text(preset.label) }
-                            )
-                        }
-                    }
                     PercentSlider(
                         title = "Opacidade geral",
                         value = (input.touchOpacity * 100).toInt().coerceIn(25, 100),
@@ -288,28 +246,53 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                     ) { value ->
                         saveInput(input.copy(touchScale = (value / 100f).coerceIn(0.72f, 1.28f)))
                     }
-                    ToggleRow(
-                        title = "Fade automático",
-                        subtitle = "Diminui a presença dos controles quando você não está tocando.",
-                        checked = input.dynamicOpacity,
-                        accent = accent
-                    ) { saveInput(input.copy(dynamicOpacity = it)) }
+                    }
+                }
+                item {
+                    CollapsibleSettingsSection("Botões e layout", accent) {
+                    Text("Botões N64 completos com multitouch.", style = MaterialTheme.typography.bodySmall)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(N64InputSettings.CButtonMode.entries) { mode ->
+                            FilterChip(
+                                selected = input.cButtonMode == mode,
+                                onClick = { saveInput(input.copy(cButtonMode = mode)) },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(N64InputSettings.OverlayPreset.entries) { preset ->
+                            FilterChip(
+                                selected = input.overlayPreset == preset,
+                                onClick = { saveInput(input.copy(overlayPreset = preset)) },
+                                label = { Text(preset.label) }
+                            )
+                        }
+                    }
                     ToggleRow(
                         title = "Mostrar D-pad",
                         subtitle = "Pode ser ocultado; o Smart Analog continua cobrindo jogos digitais conhecidos automaticamente.",
                         checked = input.showDpad,
                         accent = accent
                     ) { saveInput(input.copy(showDpad = it)) }
-                    ToggleRow(
-                        title = "Resposta tátil",
-                        subtitle = "Vibração curta ao tocar nos controles virtuais.",
-                        checked = input.haptics,
-                        accent = accent
-                    ) { saveInput(input.copy(haptics = it)) }
                     }
                 }
                 item {
-                    SettingsSection("Analógico", accent) {
+                    CollapsibleSettingsSection("Analógico", accent) {
+                    Text("Smart Analog", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                    Text(
+                        "Inteligente mantém o analógico N64 normal, ativa setas quando o D-pad está oculto e também usa perfis de compatibilidade para jogos digitais conhecidos. Use Analógico → D-pad para forçar esse comportamento.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(N64InputSettings.SmartAnalogMode.entries) { mode ->
+                            FilterChip(
+                                selected = input.smartAnalogMode == mode,
+                                onClick = { saveInput(input.copy(smartAnalogMode = mode)) },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
                     ToggleRow(
                         title = "Precisão radial",
                         subtitle = "Aplica deadzone uma única vez no host, preserva direção e amplia controle fino perto do centro sem reduzir alcance máximo.",
@@ -338,6 +321,22 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                             label = { Text("Sens. +") }
                         )
                     }
+                    }
+                }
+                item {
+                    CollapsibleSettingsSection("Comportamento", accent) {
+                    ToggleRow(
+                        title = "Fade automático",
+                        subtitle = "Diminui a presença dos controles quando você não está tocando.",
+                        checked = input.dynamicOpacity,
+                        accent = accent
+                    ) { saveInput(input.copy(dynamicOpacity = it)) }
+                    ToggleRow(
+                        title = "Resposta tátil",
+                        subtitle = "Vibração curta ao tocar nos controles virtuais.",
+                        checked = input.haptics,
+                        accent = accent
+                    ) { saveInput(input.copy(haptics = it)) }
                     }
                 }
             }

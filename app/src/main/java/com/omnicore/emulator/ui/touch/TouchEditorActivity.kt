@@ -85,12 +85,12 @@ class TouchEditorActivity : ComponentActivity() {
                 finish()
                 return
             }
-            hideSystemBars()
             setContent {
                 OmniCoreTheme {
                     TouchEditorScreen(system = system, onClose = { finish() })
                 }
             }
+            hideSystemBars()
         } catch (t: Throwable) {
             recordAndShowError(this, systemExtra, t, finishOnDismiss = true)
         }
@@ -103,17 +103,23 @@ class TouchEditorActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     private fun hideSystemBars() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.apply {
-                hide(WindowInsets.Type.systemBars())
-                systemBarsBehavior =
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val decor = window.peekDecorView() ?: return
+        decor.post {
+            if (isDestroyed || isFinishing || !decor.isAttachedToWindow) return@post
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    (decor.windowInsetsController ?: window.insetsController)?.apply {
+                        hide(WindowInsets.Type.systemBars())
+                        systemBarsBehavior =
+                            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    }
+                } else {
+                    decor.systemUiVisibility =
+                        View.SYSTEM_UI_FLAG_FULLSCREEN or
+                            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                }
             }
-        } else {
-            window.decorView.systemUiVisibility =
-                View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         }
     }
 

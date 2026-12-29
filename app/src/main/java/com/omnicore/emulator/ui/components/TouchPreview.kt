@@ -1,7 +1,5 @@
 package com.omnicore.emulator.ui.components
 
-import android.content.Context
-import android.view.View
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,19 +19,12 @@ import com.omnicore.emulator.ui.theme.OmniTextSoft
 import com.omnicore.emulator.ui.touch.TouchEditorActivity
 
 /**
- * Clean fullscreen touch-controls editor launcher (Alpha 14).
- * Keeps the historical signature for caller compatibility while
- * replacing the cramped 16:9 preview box with a single full-width
- * primary button and crash-safe launch diagnostics.
+ * Clean fullscreen touch-controls editor launcher (Alpha 15).
+ * Launches the fullscreen landscape editor with crash-safe diagnostics.
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun TouchControlsPreview(
     accent: Color,
-    refreshKey: Any?,
-    refreshTrigger: Int = 0,
-    factory: (Context) -> View,
-    update: (View) -> Unit = {},
     onEditFullscreen: () -> Unit
 ) {
     val context = LocalContext.current

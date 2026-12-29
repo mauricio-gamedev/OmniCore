@@ -125,7 +125,6 @@ class GamepadOverlayView(
     private var fourFingerGestureLatched = false
     private val buttonPointerTargets = SparseIntArray()
     private var selectedEditKey: String? = null
-    private var legacyStatusView: TextView? = null
     private var cheatsAppliedForSession = false
     private val scratchRect = RectF()
     private val dpadProjectionCache: Array<Set<Int>> = Array(16) { mask ->
@@ -147,24 +146,6 @@ class GamepadOverlayView(
         fadeScheduledAtMs = 0L
         scheduleRedraw()
     }
-    private val legacyStatusGuard = object : Runnable {
-        override fun run() {
-            val status = legacyStatusView
-            if (status != null) {
-                val text = status.text?.toString().orEmpty()
-                val important = text.startsWith("PREP") || text.startsWith("BOOT E") ||
-                    text.startsWith("RUNTIME E") || text.startsWith("RUNTIME W")
-                val telemetry = text.startsWith("RUN OK") || text.startsWith("BOOT 6/6")
-                status.alpha = when {
-                    important -> 1f
-                    telemetry && config.showPerformanceHud -> 1f
-                    telemetry -> 0f
-                    else -> status.alpha
-                }
-            }
-            postDelayed(this, 500)
-        }
-    }
     private val cheatApplyGuard = object : Runnable {
         override fun run() {
             if (cheatsAppliedForSession || !isAttachedToWindow) return
@@ -185,9 +166,7 @@ class GamepadOverlayView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        post { suppressLegacyChrome() }
         if (!previewMode) {
-            post(legacyStatusGuard)
             post(cheatApplyGuard)
         }
     }
@@ -195,28 +174,9 @@ class GamepadOverlayView(
     override fun onDetachedFromWindow() {
         removeCallbacks(menuHideRunnable)
         removeCallbacks(fadeRunnable)
-        removeCallbacks(legacyStatusGuard)
         removeCallbacks(cheatApplyGuard)
         stopTankAssistLoop(clearButtons = true)
         super.onDetachedFromWindow()
-    }
-
-    private fun suppressLegacyChrome() {
-        val root = parent as? ViewGroup ?: return
-        for (index in 0 until root.childCount) {
-            val child = root.getChildAt(index)
-            if (child === this) continue
-            when (child) {
-                is Button -> child.visibility = GONE
-                is TextView -> {
-                    if (child.tag == "omnicore_fps") continue
-                    val params = child.layoutParams as? FrameLayout.LayoutParams
-                    val gravity = params?.gravity ?: 0
-                    if ((gravity and Gravity.BOTTOM) == Gravity.BOTTOM) child.visibility = GONE
-                    else if ((gravity and Gravity.TOP) == Gravity.TOP) legacyStatusView = child
-                }
-            }
-        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

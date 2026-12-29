@@ -26,7 +26,6 @@ import android.widget.FrameLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
-import com.omnicore.emulator.achievements.AchievementBanner
 import com.omnicore.emulator.achievements.OmniAchievements
 import com.omnicore.emulator.core.n64.N64Diagnostics
 import com.omnicore.emulator.core.n64.N64NativeBridge
@@ -103,7 +102,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
                     ) {
                         N64Diagnostics.mark(this@N64EmulationActivity, "native:message", message)
                     }
-                    if (message.contains(" E0") || message.contains("BOOT E") || message.contains("RUNTIME E")) {
+                    if (message.startsWith("N64 BOOT E") || message.startsWith("N64 RUNTIME E")) {
                         showFatalDialog("Erro N64", message)
                     } else if (message.startsWith("N64 STATE")) {
                         Toast.makeText(this@N64EmulationActivity, message, Toast.LENGTH_SHORT).show()
@@ -460,10 +459,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
         if (destroyed) return
         runCatching {
             achievementExecutor.execute {
-                val unlocked = runCatching(block).getOrDefault(emptyList())
-                if (unlocked.isNotEmpty()) runOnUiThread {
-                    if (!destroyed) AchievementBanner.showAll(this, unlocked)
-                }
+                runCatching(block)
             }
         }
     }
