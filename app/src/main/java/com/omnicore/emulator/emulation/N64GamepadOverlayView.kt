@@ -22,8 +22,7 @@ import kotlin.math.min
  */
 class N64GamepadOverlayView(
     context: Context,
-    private val config: N64InputSettings.Config,
-    private val previewMode: Boolean = false
+    private val config: N64InputSettings.Config
 ) : View(context) {
 
     private data class ButtonRegion(
@@ -428,7 +427,7 @@ class N64GamepadOverlayView(
             analogPointerId = INVALID_POINTER
             analogX = 0f
             analogY = 0f
-            if (!previewMode) N64NativeBridge.setAnalog(0f, 0f)
+            N64NativeBridge.setAnalog(0f, 0f)
             postInvalidateOnAnimation()
             return
         }
@@ -445,10 +444,9 @@ class N64GamepadOverlayView(
         analogPointerId = INVALID_POINTER
         analogX = 0f
         analogY = 0f
-        val sendNative = !previewMode && !editMode
-        if (sendNative) N64NativeBridge.setAnalog(0f, 0f)
+        N64NativeBridge.setAnalog(0f, 0f)
         for (i in pressed.indices) {
-            if (sendNative && pressed[i]) N64NativeBridge.setButton(i, false)
+            if (pressed[i]) N64NativeBridge.setButton(i, false)
             pressed[i] = false
         }
         pointerButtons.clear()
@@ -458,7 +456,7 @@ class N64GamepadOverlayView(
     private fun setPressed(id: Int, value: Boolean) {
         if (id !in pressed.indices || pressed[id] == value) return
         pressed[id] = value
-        if (!previewMode) N64NativeBridge.setButton(id, value)
+        N64NativeBridge.setButton(id, value)
         postInvalidateOnAnimation()
     }
 
@@ -475,7 +473,7 @@ class N64GamepadOverlayView(
         if (abs(nextX - analogX) < 0.0025f && abs(nextY - analogY) < 0.0025f) return
         analogX = nextX
         analogY = nextY
-        if (!previewMode) N64NativeBridge.setAnalog(analogX, analogY)
+        N64NativeBridge.setAnalog(analogX, analogY)
         postInvalidateOnAnimation()
     }
 

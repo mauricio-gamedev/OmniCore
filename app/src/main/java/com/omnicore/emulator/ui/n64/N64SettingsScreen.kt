@@ -224,7 +224,7 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                         accent = accent,
                         refreshKey = input,
                         refreshTrigger = previewRefresh,
-                        factory = { ctx -> N64GamepadOverlayView(ctx, input, previewMode = true) },
+                        factory = { ctx -> N64GamepadOverlayView(ctx, input) },
                         onEditFullscreen = {
                             touchEditor.launch(
                                 TouchEditorActivity.intent(context, ConsoleSystem.NINTENDO_64)

@@ -321,7 +321,7 @@ private fun TouchEditorScreen(system: ConsoleSystem, onClose: () -> Unit) {
                             }
                         ConsoleSystem.NINTENDO_64 ->
                             N64GamepadOverlayView(
-                                ctx, N64InputSettings.resolve(ctx), previewMode = true
+                                ctx, N64InputSettings.resolve(ctx)
                             ).apply {
                                 setEditMode(true)
                             }
