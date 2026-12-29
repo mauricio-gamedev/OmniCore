@@ -52,7 +52,7 @@ object PSPNativeBridge {
         saveDir: String,
         internalResolution: Int = 1,
         coreOptions: String = "",
-        surfaceGeneration: Long = 0L
+        surfaceGeneration: Long
     ): StartResult {
         if (!runtimeLoaded) {
             return StartResult(0L, "Runtime PSP indisponível neste pacote.")
@@ -91,9 +91,10 @@ object PSPNativeBridge {
         systemDir: String,
         saveDir: String,
         internalResolution: Int = 1,
-        coreOptions: String = ""
+        coreOptions: String = "",
+        surfaceGeneration: Long
     ): Long = startSession(
-        surface, romPath, systemDir, saveDir, internalResolution, coreOptions
+        surface, romPath, systemDir, saveDir, internalResolution, coreOptions, surfaceGeneration
     ).generation
 
     /**
@@ -124,7 +125,7 @@ object PSPNativeBridge {
      * from the cheat.db picker, minimizing, ...). The core, EGL context
      * and game state survive; only the EGL window surface is swapped.
      */
-    fun attachSurface(surface: Surface, generation: Long, surfaceGeneration: Long = 0L): Boolean =
+    fun attachSurface(surface: Surface, generation: Long, surfaceGeneration: Long): Boolean =
         runtimeLoaded && generation != 0L && surface.isValid &&
             runCatching { nativeAttachSurface(surface, generation, surfaceGeneration) }
                 .getOrDefault(false)
@@ -147,7 +148,7 @@ object PSPNativeBridge {
     }
 
     /** Queues surface detach; the session stays alive, paused. */
-    fun detachSurface(generation: Long, surfaceGeneration: Long = 0L) {
+    fun detachSurface(generation: Long, surfaceGeneration: Long) {
         if (runtimeLoaded && generation != 0L) {
             runCatching { nativeDetachSurface(generation, surfaceGeneration) }
         }

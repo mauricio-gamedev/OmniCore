@@ -116,25 +116,10 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                             }
                         }
                         PSPNativeBridge.AttachState.FAILED -> {
-                            pendingAttachSurfaceGeneration = -1
-                            attachedSurfaceGeneration = -1
-                            setPausedNative(true)
-                            if (surfaceReady && ::surfaceView.isInitialized &&
-                                surfaceView.holder.surface.isValid &&
-                                attachRetryCount < MAX_ATTACH_RETRIES
-                            ) {
-                                attachRetryCount++
-                                attachSurfaceIfNeeded(surfaceView.holder.surface, force = true)
-                            } else {
-                                attachFailed = true
-                                val detail = buildAttachErrorMessage(attach)
-                                errorDialogShowingAttach = true
-                                showFatalDialog(
-                                    title = "Erro na superfície gráfica (PSP)",
-                                    message = detail,
-                                    retryAction = { retryAttachSurface() }
-                                )
-                            }
+                            handleAttachFailure(attach, showDialogWhenSurfaceMissing = true)
+                        }
+                        PSPNativeBridge.AttachState.DETACHED -> {
+                            handleAttachFailure(attach, showDialogWhenSurfaceMissing = false)
                         }
                         else -> Unit
                     }
@@ -143,15 +128,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     pendingAttachSurfaceGeneration < 0 &&
                     surfaceReady
                 ) {
-                    attachedSurfaceGeneration = -1
-                    setPausedNative(true)
-                    if (surfaceReady && ::surfaceView.isInitialized &&
-                        surfaceView.holder.surface.isValid &&
-                        attachRetryCount < MAX_ATTACH_RETRIES
-                    ) {
-                        attachRetryCount++
-                        attachSurfaceIfNeeded(surfaceView.holder.surface, force = true)
-                    }
+                    handleAttachFailure(attach, showDialogWhenSurfaceMissing = false)
                 }
                 if (perfVisible) {
                     val stats = PSPNativeBridge.perfStats()
@@ -372,6 +349,29 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             attachSurfaceIfNeeded(surfaceView.holder.surface, force = true)
         } else {
             Toast.makeText(this, "Superfície gráfica ainda indisponível.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun handleAttachFailure(
+        attach: PSPNativeBridge.AttachStatus,
+        showDialogWhenSurfaceMissing: Boolean
+    ) {
+        pendingAttachSurfaceGeneration = -1
+        attachedSurfaceGeneration = -1
+        setPausedNative(true)
+        val surfaceValid = surfaceReady && ::surfaceView.isInitialized &&
+            surfaceView.holder.surface.isValid
+        if (surfaceValid && attachRetryCount < MAX_ATTACH_RETRIES) {
+            attachRetryCount++
+            attachSurfaceIfNeeded(surfaceView.holder.surface, force = true)
+        } else if (surfaceValid || showDialogWhenSurfaceMissing) {
+            attachFailed = true
+            errorDialogShowingAttach = true
+            showFatalDialog(
+                title = "Erro na superfície gráfica (PSP)",
+                message = buildAttachErrorMessage(attach),
+                retryAction = { retryAttachSurface() }
+            )
         }
     }
 

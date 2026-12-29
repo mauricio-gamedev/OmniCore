@@ -52,7 +52,7 @@ public:
     // stop/pause/request from a previous Activity can never kill or
     // disturb a newer session in the same :psp process.
     std::uint64_t start(ANativeWindow* window, RuntimeConfig config,
-                        std::uint64_t initialSurfaceGeneration = 0);
+                        std::uint64_t initialSurfaceGeneration);
     // generation == 0 forces a stop (destructor/internal use only).
     void stop(std::uint64_t generation = 0);
     // Surface detach/reattach: opening the cheat.db file picker (or any
@@ -61,8 +61,8 @@ public:
     // swapped, on the emulation thread between frames. Neither call
     // blocks waiting for the emulation thread.
     bool attachSurface(ANativeWindow* window, std::uint64_t generation,
-                       std::uint64_t surfaceGeneration = 0);
-    void detachSurface(std::uint64_t generation, std::uint64_t surfaceGeneration = 0);
+                       std::uint64_t surfaceGeneration);
+    void detachSurface(std::uint64_t generation, std::uint64_t surfaceGeneration);
     // Returns "state|surfaceGeneration|eglError|detail" for the current session.
     std::string attachStatus(std::uint64_t generation) const;
     void setPaused(bool paused, std::uint64_t generation = 0);
