@@ -531,7 +531,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 menu.add(0, MENU_PAUSE, 0, if (manualPaused) "Continuar jogo" else "Pausar jogo")
                 menu.add(0, MENU_SAVE_STATE, 1, "Salvar estado")
                 menu.add(0, MENU_LOAD_STATE, 2, "Carregar estado")
-                menu.add(0, MENU_EDIT_START, 3, "Editar layout dos controles")
+                menu.add(0, MENU_EDIT_START, 3, "Editar controles")
                 menu.add(0, MENU_CONTROLS, 4, if (controlsVisible) "Ocultar controles touch" else "Mostrar controles touch")
                 menu.add(
                     0, MENU_PERF, 6,

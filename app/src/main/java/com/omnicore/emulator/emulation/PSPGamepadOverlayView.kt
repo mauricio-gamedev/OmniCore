@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationEffect
@@ -14,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import com.omnicore.emulator.core.psp.PSPNativeBridge
 import com.omnicore.emulator.settings.PSPSettings
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -26,13 +28,12 @@ import kotlin.math.sqrt
  * the older global size/opacity/smart-opacity preferences remain the
  * defaults for controls without individual overrides.
  *
- * Phase 2.1 comfort redesign: sizes are in dp (not fractions of the
- * screen, which made face buttons ~44dp with overlapping touch targets),
- * buttons sit inside the natural thumb arcs away from system-gesture
- * edges, and the analog stick FLOATS by default — it spawns where the
- * thumb lands in the left zone and its center follows the thumb past the
- * rim, so input never drops when the thumb drifts. A fixed stick remains
- * available in settings; the saved analog position is its anchor/ghost.
+ * Alpha 16 ergonomic redesign: sizes are in dp, controls sit inside the
+ * natural thumb arcs away from system-gesture edges with a minimalist
+ * translucent dark finish and high-contrast outlines, shoulders use wide
+ * rounded rectangles, and the analog stick defaults to FIXED (with visible
+ * center, deadzone guide, diagonal cap <= 1.0, and continuous tracking).
+ * Optional floating mode remains gated by the existing preference key.
  * Multitouch is tracked per pointer with hysteresis when sliding between
  * buttons, and the touch path performs no allocations.
  *
@@ -70,6 +71,10 @@ class PSPGamepadOverlayView(
         style = Paint.Style.STROKE
         strokeWidth = resources.displayMetrics.density * 1.3f
     }
+    private val edgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = resources.displayMetrics.density * 2.4f
+    }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
@@ -80,7 +85,12 @@ class PSPGamepadOverlayView(
         style = Paint.Style.STROKE
         strokeWidth = resources.displayMetrics.density * 1.5f
     }
+    private val analogGuidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = resources.displayMetrics.density * 1f
+    }
     private val analogKnobPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val scratchRect = RectF()
     private val editorTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = resources.displayMetrics.scaledDensity * 14f
@@ -96,23 +106,23 @@ class PSPGamepadOverlayView(
     // Ergonomic default (positions tuned for a ~800x400dp landscape phone):
     // D-pad upper-left, analog anchor lower-left, face diamond centered in
     // the right thumb arc (adjacent centers ~88dp apart, so enlarged touch
-    // targets do not overlap), L/R pulled in from the top corners, and
-    // Select/Start small at the bottom center. Radii are dp: face buttons
-    // 62dp across, D-pad 54dp, L/R 60dp, analog base 108dp.
+    // targets do not overlap), wide rounded-rect L/R pulled in from the top
+    // corners, and compact Select/Start pills at the bottom center.
+    // Radii are dp: face buttons 60dp, D-pad 52dp, L/R 56dp, analog 104dp.
     private val controls = arrayOf(
-        Control("dpad_up", 4, "↑", 0.115f, 0.230f, 27f, COLOR_BLUE),
-        Control("dpad_down", 5, "↓", 0.115f, 0.530f, 27f, COLOR_BLUE),
-        Control("dpad_left", 6, "←", 0.045f, 0.380f, 27f, COLOR_BLUE),
-        Control("dpad_right", 7, "→", 0.185f, 0.380f, 27f, COLOR_BLUE),
-        Control("analog", ANALOG_ID, "ANALÓGICO", 0.145f, 0.800f, 54f, COLOR_BLUE),
-        Control("l", 10, "L", 0.100f, 0.140f, 30f, COLOR_BLUE),
-        Control("r", 11, "R", 0.900f, 0.140f, 30f, COLOR_BLUE),
-        Control("triangle", 9, "△", 0.845f, 0.545f, 31f, COLOR_GREEN),
-        Control("square", 1, "□", 0.767f, 0.700f, 31f, COLOR_PURPLE),
-        Control("circle", 8, "○", 0.923f, 0.700f, 31f, COLOR_RED),
-        Control("cross", 0, "✕", 0.845f, 0.855f, 31f, COLOR_BLUE),
-        Control("select", 2, "SELECT", 0.440f, 0.925f, 22f, COLOR_MUTED),
-        Control("start", 3, "START", 0.560f, 0.925f, 22f, COLOR_MUTED)
+        Control("dpad_up", 4, "↑", 0.118f, 0.245f, 26f, COLOR_NEUTRAL),
+        Control("dpad_down", 5, "↓", 0.118f, 0.505f, 26f, COLOR_NEUTRAL),
+        Control("dpad_left", 6, "←", 0.055f, 0.375f, 26f, COLOR_NEUTRAL),
+        Control("dpad_right", 7, "→", 0.181f, 0.375f, 26f, COLOR_NEUTRAL),
+        Control("analog", ANALOG_ID, "ANALÓGICO", 0.145f, 0.785f, 52f, COLOR_NEUTRAL),
+        Control("l", 10, "L", 0.115f, 0.105f, 28f, COLOR_NEUTRAL),
+        Control("r", 11, "R", 0.885f, 0.105f, 28f, COLOR_NEUTRAL),
+        Control("triangle", 9, "△", 0.848f, 0.535f, 30f, COLOR_GREEN),
+        Control("square", 1, "□", 0.770f, 0.690f, 30f, COLOR_PURPLE),
+        Control("circle", 8, "○", 0.926f, 0.690f, 30f, COLOR_RED),
+        Control("cross", 0, "✕", 0.848f, 0.845f, 30f, COLOR_BLUE),
+        Control("select", 2, "SELECT", 0.425f, 0.915f, 22f, COLOR_MUTED),
+        Control("start", 3, "START", 0.575f, 0.915f, 22f, COLOR_MUTED)
     )
     private val analogControl: Control get() = controls.first { it.isAnalog }
 
@@ -324,17 +334,20 @@ class PSPGamepadOverlayView(
         val rects = ArrayList<Rect>(controls.size + 1)
         controls.forEach { control ->
             if (!control.visible) return@forEach
-            val r = (control.radius * TOUCH_TARGET_FACTOR).toInt()
+            val hw = (halfWidthFor(control, control.radius) * TOUCH_TARGET_FACTOR).toInt()
+            val hh = (halfHeightFor(control, control.radius) * TOUCH_TARGET_FACTOR).toInt()
             rects += Rect(
-                (control.x - r).toInt().coerceAtLeast(0),
-                (control.y - r).toInt().coerceAtLeast(0),
-                (control.x + r).toInt().coerceAtMost(width),
-                (control.y + r).toInt().coerceAtMost(height)
+                (control.x - hw).toInt().coerceAtLeast(0),
+                (control.y - hh).toInt().coerceAtLeast(0),
+                (control.x + hw).toInt().coerceAtMost(width),
+                (control.y + hh).toInt().coerceAtMost(height)
             )
         }
-        // The whole floating-analog zone.
-        rects += Rect(0, (height * ANALOG_ZONE_TOP).toInt(),
-            (width * ANALOG_ZONE_RIGHT).toInt(), height)
+        // Reserve the floating-analog spawn zone only when explicitly enabled.
+        if (analogFloating) {
+            rects += Rect(0, (height * ANALOG_ZONE_TOP).toInt(),
+                (width * ANALOG_ZONE_RIGHT).toInt(), height)
+        }
         systemGestureExclusionRects = rects
     }
 
@@ -351,7 +364,16 @@ class PSPGamepadOverlayView(
             else drawButton(canvas, control, alpha)
             if (editMode && control.key == selectedKey) {
                 strokePaint.color = Color.argb(255, 255, 214, 90)
-                canvas.drawCircle(control.x, control.y, control.radius * 1.18f, strokePaint)
+                val pad = resources.displayMetrics.density * 4f
+                if (isShoulder(control) || isPill(control)) {
+                    val hw = halfWidthFor(control, control.radius) + pad
+                    val hh = halfHeightFor(control, control.radius) + pad
+                    val corner = if (isShoulder(control)) control.radius * 0.34f else hh
+                    scratchRect.set(control.x - hw, control.y - hh, control.x + hw, control.y + hh)
+                    canvas.drawRoundRect(scratchRect, corner, corner, strokePaint)
+                } else {
+                    canvas.drawCircle(control.x, control.y, control.radius + pad, strokePaint)
+                }
             }
         }
         if (editMode) drawEditorBanner(canvas)
@@ -382,18 +404,41 @@ class PSPGamepadOverlayView(
         val centerX = if (held) analogCenterX else control.x
         val centerY = if (held) analogCenterY else control.y
         val effectiveAlpha = if (analogFloating && !held && !editMode) alpha * 45 / 100 else alpha
-        analogFillPaint.color = Color.argb(42 * effectiveAlpha / 255, 134, 201, 255)
-        analogRingPaint.color = Color.argb(185 * effectiveAlpha / 255, 201, 226, 255)
-        canvas.drawCircle(centerX, centerY, control.radius, analogFillPaint)
-        canvas.drawCircle(centerX, centerY, control.radius, analogRingPaint)
         val travel = control.radius * ANALOG_TRAVEL_FACTOR
+        analogFillPaint.color = Color.argb(92 * effectiveAlpha / 255, 12, 16, 26)
+        edgeStrokePaint.color = Color.argb(110 * effectiveAlpha / 255, 0, 0, 0)
+        analogRingPaint.color = Color.argb(
+            if (held) 235 else 175 * effectiveAlpha / 255,
+            232, 238, 248
+        )
+        canvas.drawCircle(centerX, centerY, control.radius, analogFillPaint)
+        canvas.drawCircle(centerX, centerY, control.radius, edgeStrokePaint)
+        canvas.drawCircle(centerX, centerY, control.radius, analogRingPaint)
+        // Inner deadzone and travel guide rings for clear fixed-stick reference.
+        analogGuidePaint.color = Color.argb(72 * effectiveAlpha / 255, 220, 230, 245)
+        canvas.drawCircle(centerX, centerY, travel * 0.62f, analogGuidePaint)
+        if (analogDeadzone > 0.01f) {
+            analogGuidePaint.color = Color.argb(96 * effectiveAlpha / 255, 220, 230, 245)
+            canvas.drawCircle(centerX, centerY, travel * analogDeadzone.coerceIn(0.06f, 0.5f), analogGuidePaint)
+        }
+        analogKnobPaint.color = Color.argb(140 * effectiveAlpha / 255, 235, 242, 252)
+        canvas.drawCircle(centerX, centerY, resources.displayMetrics.density * 2.2f, analogKnobPaint)
         val knobX = centerX + analogX * travel
         val knobY = centerY + analogY * travel
-        analogKnobPaint.color = Color.argb(200 * effectiveAlpha / 255, 229, 239, 255)
-        canvas.drawCircle(knobX, knobY, control.radius * 0.40f, analogKnobPaint)
+        val knobR = control.radius * 0.36f
+        analogKnobPaint.color = Color.argb(
+            (if (held) 220 else 170) * effectiveAlpha / 255,
+            if (held) 255 else 222,
+            if (held) 255 else 232,
+            if (held) 255 else 248
+        )
+        canvas.drawCircle(knobX, knobY, knobR, edgeStrokePaint)
+        canvas.drawCircle(knobX, knobY, knobR, analogKnobPaint)
+        analogRingPaint.color = Color.argb(if (held) 250 else 185 * effectiveAlpha / 255, 255, 255, 255)
+        canvas.drawCircle(knobX, knobY, knobR, analogRingPaint)
         if (editMode) {
             textPaint.alpha = 235
-            textPaint.textSize = control.radius * 0.30f
+            textPaint.textSize = control.radius * 0.26f
             val baseline = control.y - (textPaint.ascent() + textPaint.descent()) / 2f
             canvas.drawText(control.label, control.x, baseline, textPaint)
         }
@@ -401,40 +446,46 @@ class PSPGamepadOverlayView(
 
     private fun drawButton(canvas: Canvas, control: Control, alpha: Int) {
         val isPressed = control.id in pressedIds
-        val radius = control.radius * if (isPressed) 1.12f else 1f
+        val radius = control.radius * if (isPressed) 1.06f else 1f
+        val accentR = Color.red(control.accent)
+        val accentG = Color.green(control.accent)
+        val accentB = Color.blue(control.accent)
         fillPaint.color = if (isPressed) {
-            Color.argb(215, Color.red(control.accent), Color.green(control.accent), Color.blue(control.accent))
+            Color.argb(196, accentR, accentG, accentB)
         } else {
-            Color.argb(alpha * 3 / 5, 18, 24, 40)
+            Color.argb(alpha * 11 / 25, 14, 18, 28)
         }
-        // L/R are wide pills: easier for index/thumb pads than small circles.
-        val isShoulder = control.key == "l" || control.key == "r"
-        if (isShoulder) {
-            val halfW = radius * 1.35f
-            val halfH = radius * 0.78f
-            canvas.drawRoundRect(
-                control.x - halfW, control.y - halfH,
-                control.x + halfW, control.y + halfH, halfH, halfH, fillPaint
+        edgeStrokePaint.color = Color.argb(alpha * 95 / 255, 0, 0, 0)
+        strokePaint.color = if (isPressed) {
+            Color.argb(250, 255, 255, 255)
+        } else {
+            Color.argb(
+                (alpha * 205 / 255).coerceIn(28, 235),
+                (accentR * 6 + 240 * 4) / 10,
+                (accentG * 6 + 244 * 4) / 10,
+                (accentB * 6 + 250 * 4) / 10
             )
-            strokePaint.color = Color.argb(
-                if (isPressed) 245 else alpha,
-                Color.red(control.accent), Color.green(control.accent), Color.blue(control.accent)
-            )
-            canvas.drawRoundRect(
-                control.x - halfW, control.y - halfH,
-                control.x + halfW, control.y + halfH, halfH, halfH, strokePaint
-            )
+        }
+        // Wide rounded-rect shoulders and compact pills for clear ergonomics.
+        if (isShoulder(control) || isPill(control)) {
+            val halfW = halfWidthFor(control, radius)
+            val halfH = halfHeightFor(control, radius)
+            val corner = if (isShoulder(control)) radius * 0.30f else halfH
+            scratchRect.set(control.x - halfW, control.y - halfH, control.x + halfW, control.y + halfH)
+            canvas.drawRoundRect(scratchRect, corner, corner, fillPaint)
+            canvas.drawRoundRect(scratchRect, corner, corner, edgeStrokePaint)
+            canvas.drawRoundRect(scratchRect, corner, corner, strokePaint)
         } else {
             canvas.drawCircle(control.x, control.y, radius, fillPaint)
-            strokePaint.color = Color.argb(
-                if (isPressed) 245 else alpha,
-                Color.red(control.accent), Color.green(control.accent), Color.blue(control.accent)
-            )
+            canvas.drawCircle(control.x, control.y, radius, edgeStrokePaint)
             canvas.drawCircle(control.x, control.y, radius, strokePaint)
         }
         textPaint.alpha = if (isPressed) 255 else alpha
-        textPaint.textSize = (if (control.label.length == 1) radius * 0.82f else radius * 0.46f)
-            .coerceAtLeast(resources.displayMetrics.scaledDensity * 8f)
+        textPaint.textSize = when {
+            control.label.length == 1 -> radius * 0.80f
+            isPill(control) -> radius * 0.42f
+            else -> radius * 0.50f
+        }.coerceAtLeast(resources.displayMetrics.scaledDensity * 8f)
         val baseline = control.y - (textPaint.ascent() + textPaint.descent()) / 2f
         canvas.drawText(control.label, control.x, baseline, textPaint)
     }
@@ -467,7 +518,7 @@ class PSPGamepadOverlayView(
                     }
                     analog.visible && !analogFloating &&
                         analogPointerId == INVALID_POINTER &&
-                        within(x, y, analog.x, analog.y, analog.radius * 1.5f) -> {
+                        within(x, y, analog.x, analog.y, analog.radius * 1.45f) -> {
                         analogPointerId = pointerId
                         analogCenterX = analog.x
                         analogCenterY = analog.y
@@ -628,7 +679,30 @@ class PSPGamepadOverlayView(
     private fun distanceRatio(x: Float, y: Float, control: Control): Float {
         val dx = x - control.x
         val dy = y - control.y
+        if (isShoulder(control) || isPill(control)) {
+            val hw = halfWidthFor(control, control.radius).coerceAtLeast(1f)
+            val hh = halfHeightFor(control, control.radius).coerceAtLeast(1f)
+            return maxOf(abs(dx) / hw, abs(dy) / hh)
+        }
         return sqrt(dx * dx + dy * dy) / control.radius.coerceAtLeast(1f)
+    }
+
+    private fun isShoulder(control: Control): Boolean =
+        control.key == "l" || control.key == "r"
+
+    private fun isPill(control: Control): Boolean =
+        control.key == "select" || control.key == "start"
+
+    private fun halfWidthFor(control: Control, radius: Float): Float = when {
+        isShoulder(control) -> radius * SHOULDER_HALF_W
+        isPill(control) -> radius * PILL_HALF_W
+        else -> radius
+    }
+
+    private fun halfHeightFor(control: Control, radius: Float): Float = when {
+        isShoulder(control) -> radius * SHOULDER_HALF_H
+        isPill(control) -> radius * PILL_HALF_H
+        else -> radius
     }
 
     private fun within(x: Float, y: Float, centerX: Float, centerY: Float, radius: Float): Boolean {
@@ -766,6 +840,11 @@ class PSPGamepadOverlayView(
         const val ANALOG_ZONE_TOP = 0.58f
         const val ANALOG_TRAVEL_FACTOR = 0.72f
         const val ANALOG_CURVE = 1.35
+        const val SHOULDER_HALF_W = 1.48f
+        const val SHOULDER_HALF_H = 0.68f
+        const val PILL_HALF_W = 1.42f
+        const val PILL_HALF_H = 0.58f
+        const val COLOR_NEUTRAL = 0xFFDCE6F4.toInt()
         const val COLOR_BLUE = 0xFF84C8FF.toInt()
         const val COLOR_GREEN = 0xFF5FD29F.toInt()
         const val COLOR_PURPLE = 0xFFB495FF.toInt()

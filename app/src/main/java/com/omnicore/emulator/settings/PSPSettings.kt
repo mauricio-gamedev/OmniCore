@@ -330,12 +330,12 @@ object PSPSettings {
     }
 
     /**
-     * Floating analog stick (Phase 2.1, default on): the stick spawns where
-     * the thumb lands in the left zone and follows it. Off = fixed stick at
-     * the saved layout position.
+     * Floating analog stick (default off / fixed): when disabled, the stick
+     * stays fixed at the saved layout position for consistent thumb muscle
+     * memory. When enabled, it spawns where the thumb lands in the left zone.
      */
     fun analogFloating(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_ANALOG_FLOATING, true)
+        prefs(context).getBoolean(KEY_ANALOG_FLOATING, false)
 
     fun saveAnalogFloating(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_ANALOG_FLOATING, enabled).apply()

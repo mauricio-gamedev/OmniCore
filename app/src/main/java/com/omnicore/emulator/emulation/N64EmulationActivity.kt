@@ -60,6 +60,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
     private var lastAdaptAt = 0L
     private var controlsVisible = true
     private var manualPaused = false
+    @Volatile private var activityResumed = false
     private var lastSurfaceFps = 0f
     private var achievementLastProgressAt = 0L
     private var stableAchievementStreak = 0
@@ -304,7 +305,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
                 menu.add(0, MENU_EDIT_SMALLER, 32, "Diminuir selecionado")
                 menu.add(0, MENU_EDIT_RESET, 33, "Restaurar layout")
             } else {
-                menu.add(0, MENU_EDIT_START, 30, "Editar controles touch")
+                menu.add(0, MENU_EDIT_START, 30, "Editar controles")
             }
             menu.add(0, MENU_CONTROLS, 40, if (controlsVisible) "Ocultar controles" else "Mostrar controles")
             menu.add(0, MENU_PERF, 50, "Desempenho agora")
@@ -324,7 +325,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
                     item.itemId == MENU_PAUSE -> {
                         manualPaused = !manualPaused
                         controls.releaseAll()
-                        if (started) N64NativeBridge.setPaused(manualPaused || controls.isEditMode())
+                        if (started) N64NativeBridge.setPaused(manualPaused || !activityResumed || controls.isEditMode())
                         Toast.makeText(
                             this@N64EmulationActivity,
                             if (manualPaused) "N64 pausado" else "N64 continuando",
@@ -352,7 +353,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
                     }
                     item.itemId == MENU_EDIT_DONE -> {
                         controls.setEditMode(false)
-                        if (started) N64NativeBridge.setPaused(manualPaused)
+                        if (started) N64NativeBridge.setPaused(manualPaused || !activityResumed)
                         achievementAsync { OmniAchievements.recordLayoutEdit(this@N64EmulationActivity) }
                         Toast.makeText(this@N64EmulationActivity, "Layout N64 salvo.", Toast.LENGTH_SHORT).show()
                         true
@@ -380,7 +381,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
                             unlockAchievementAsync("cinema_mode")
                         }
                         controls.visibility = if (controlsVisible) View.VISIBLE else View.GONE
-                        if (started) N64NativeBridge.setPaused(manualPaused)
+                        if (started) N64NativeBridge.setPaused(manualPaused || !activityResumed)
                         true
                     }
                     item.itemId == MENU_PERF -> {
@@ -689,6 +690,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onPause() {
+        activityResumed = false
         if (::controls.isInitialized) controls.releaseAll()
         if (started) N64NativeBridge.setPaused(true)
         super.onPause()
@@ -696,6 +698,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         scheduleImmersiveMode()
         if (started) {
             N64NativeBridge.setPaused(manualPaused || (::controls.isInitialized && controls.isEditMode()))

@@ -25,12 +25,6 @@
             android:screenOrientation="sensorLandscape" />
 
         <activity
-            android:name=".ui.touch.TouchEditorActivity"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize"
-            android:exported="false"
-            android:screenOrientation="sensorLandscape" />
-
-        <activity
             android:name=".ui.ps2.PS2SettingsActivity"
             android:exported="false" />
 

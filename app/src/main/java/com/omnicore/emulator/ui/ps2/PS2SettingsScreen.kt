@@ -40,8 +40,6 @@ import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.ui.components.SystemSettingsTabs
 import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.ToggleRow
-import com.omnicore.emulator.ui.components.TouchControlsPreview
-import com.omnicore.emulator.ui.touch.TouchEditorActivity
 import com.omnicore.emulator.ui.theme.systemAccent
 
 /**
@@ -86,11 +84,6 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
     }
 
     val accent = systemAccent(ConsoleSystem.PLAYSTATION_2)
-    val touchEditor = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        input = PS2InputSettings.resolve(context)
-    }
 
     SettingsPage(
         title = "PlayStation 2",
@@ -290,13 +283,8 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
             else -> {
                 item {
                     SettingsSection("Controles touch", accent) {
-                    TouchControlsPreview(
-                        accent = accent,
-                        onEditFullscreen = {
-                            touchEditor.launch(
-                                TouchEditorActivity.intent(context, ConsoleSystem.PLAYSTATION_2)
-                            )
-                        }
+                    SectionNote(
+                        "Para reposicionar ou redimensionar os controles, abra um jogo e toque em ⋮ → Editar controles."
                     )
                     PercentSlider(
                         title = "Opacidade geral",

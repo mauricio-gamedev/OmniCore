@@ -412,7 +412,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                 menu.add(0, MENU_EDIT_SMALLER, 32, "Diminuir selecionado")
                 menu.add(0, MENU_EDIT_RESET, 33, "Restaurar layout")
             } else {
-                menu.add(0, MENU_EDIT_START, 30, "Editar controles touch")
+                menu.add(0, MENU_EDIT_START, 30, "Editar controles")
             }
             menu.add(0, MENU_CONTROLS, 40, if (controlsVisible) "Ocultar controles" else "Mostrar controles")
             menu.add(0, MENU_PERF, 50, "Desempenho agora")
@@ -440,7 +440,11 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                         controls.releaseAll()
                         backend.releaseAllInput()
                         if (started) {
-                            if (manualPaused) backend.pause() else backend.resume()
+                            if (manualPaused || !activityResumed || !surfaceValid || controls.isEditMode()) {
+                                backend.pause()
+                            } else {
+                                backend.resume()
+                            }
                         }
                         true
                     }
@@ -454,7 +458,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                     }
                     item.itemId == MENU_EDIT_DONE -> {
                         controls.setEditMode(false)
-                        if (started && !manualPaused) backend.resume()
+                        if (started && activityResumed && surfaceValid && !manualPaused) backend.resume()
                         Toast.makeText(this@PS2EmulationActivity, "Layout PS2 salvo.", Toast.LENGTH_SHORT).show()
                         true
                     }
@@ -477,7 +481,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                         controls.releaseAll()
                         backend.releaseAllInput()
                         controls.visibility = if (controlsVisible) View.VISIBLE else View.GONE
-                        if (started && !manualPaused) backend.resume()
+                        if (started && activityResumed && surfaceValid && !manualPaused) backend.resume()
                         true
                     }
                     item.itemId == MENU_PERF -> {

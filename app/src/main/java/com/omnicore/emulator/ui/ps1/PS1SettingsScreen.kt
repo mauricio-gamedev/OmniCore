@@ -29,8 +29,6 @@ import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.ui.components.SystemSettingsTabs
 import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.ToggleRow
-import com.omnicore.emulator.ui.components.TouchControlsPreview
-import com.omnicore.emulator.ui.touch.TouchEditorActivity
 import com.omnicore.emulator.ui.theme.systemAccent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -87,13 +85,6 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
     fun saveCustom(next: Ps1Settings.Config) {
         Ps1Settings.saveCustom(context, next)
         config = Ps1Settings.resolve(context)
-    }
-
-    val touchEditor = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        touchOpacity = (InputSettings.resolve(context).touchOpacity * 100).toInt()
-        touchScale = (InputSettings.resolve(context).touchScale * 100).toInt()
     }
 
     SettingsPage(
@@ -243,13 +234,8 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
             else -> {
                 item {
                     SettingsSection("Controles touch", accent) {
-                        TouchControlsPreview(
-                            accent = accent,
-                            onEditFullscreen = {
-                                touchEditor.launch(
-                                    TouchEditorActivity.intent(context, ConsoleSystem.PLAYSTATION_1)
-                                )
-                            }
+                        SectionNote(
+                            "Para reposicionar ou redimensionar os controles, abra um jogo e toque em ⋮ → Editar controles."
                         )
                         PercentSlider("Opacidade geral", touchOpacity, 35, 100, 5, accent) {
                             touchOpacity = it
