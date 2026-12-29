@@ -27,7 +27,9 @@ A página de [Releases](https://github.com/mauricio-gamedev/OmniCore/releases) r
 
 ### Alpha 14: validação em andamento
 
-A Alpha 14 segue em revisão no PR #13, ainda em rascunho (Draft), sem Release ou tag pública. O checklist de validação manual ainda não tem confirmação concluída. O diff atual do PR inicializa o HUD de FPS do PS1 com o texto `-- FPS`; QA relatou que esse marcador pode aparecer, então seu comportamento ainda precisa ser confirmado em aparelho.
+A Alpha 14 segue no [PR #13 (Draft)](https://github.com/mauricio-gamedev/OmniCore/pull/13), sem Release ou tag pública. No commit `d0db86e`, o parser do HUD de FPS do PS1 foi corrigido para priorizar o FPS medido pelo host e preservar a última leitura válida; `-- FPS` continua como marcador inicial enquanto não há uma leitura válida. O toast de “Restaurar” no preview global também foi ajustado para indicar que o layout global foi restaurado.
+
+O CI desse commit concluiu com sucesso no [run 52584754653](https://github.com/mauricio-gamedev/OmniCore/actions/runs/52584754653), cobrindo build, assinatura, alinhamento de página de 16 KB e verificações de escopo. Isso não substitui a validação física: a confirmação manual ainda está pendente, especialmente a investigação do crash no editor de controles. A Alpha 14, portanto, ainda não está validada em aparelho nem lançada.
 
 **Releases, PRs e artefatos de CI são coisas diferentes:** uma Release pública é uma versão publicada na página de Releases e associada a uma tag. Um PR apresenta mudanças em revisão; os APKs baixados de uma execução do GitHub Actions são artefatos daquele workflow e não criam, por si só, uma Release ou tag.
 
