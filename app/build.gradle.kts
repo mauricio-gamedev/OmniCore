@@ -23,12 +23,16 @@ android {
     }
 
     signingConfigs {
-        // DEV-ONLY signing. CI injects the public development keystore so
-        // sideloaded development builds can update in-place across runners.
-        // Production / Play builds must use a private production key instead.
+        // DEV-ONLY signing. CI injects the private development keystore from
+        // GitHub Actions secrets (OMNICORE_DEV_KEYSTORE_B64 /
+        // OMNICORE_DEV_KEYSTORE_PASSWORD) so sideloaded development builds can
+        // update in-place across runners. The keystore is PKCS12 and must
+        // never be committed. Production / Play builds must use a private
+        // production key instead.
         if (!devKeystorePath.isNullOrBlank()) {
             create("development") {
                 storeFile = file(devKeystorePath)
+                storeType = "PKCS12"
                 storePassword = System.getenv("OMNICORE_DEV_STORE_PASSWORD")
                 keyAlias = System.getenv("OMNICORE_DEV_KEY_ALIAS")
                 keyPassword = System.getenv("OMNICORE_DEV_KEY_PASSWORD")
