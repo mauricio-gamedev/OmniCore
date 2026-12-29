@@ -1,9 +1,11 @@
 package com.omnicore.emulator.emulation
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -45,8 +47,10 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var root: FrameLayout
     private lateinit var surfaceView: AspectSurfaceView
     private lateinit var controls: N64GamepadOverlayView
-    private lateinit var statusView: TextView
+    private lateinit var fpsView: TextView
     private lateinit var bootStar: N64RetroStarView
+    private var errorDialog: AlertDialog? = null
+    private var showFps = false
 
     private val handler = Handler(Looper.getMainLooper())
     private var prepareThread: Thread? = null
@@ -92,8 +96,6 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
                 val message = N64NativeBridge.lastMessage()
                 if (message.isNotBlank() && message != lastMessage) {
                     lastMessage = message
-                    statusView.text = message
-                    statusView.visibility = View.VISIBLE
                     runOkPolls = 0
                     if (
                         message.startsWith("N64 BOOT") || message.startsWith("N64 RUNTIME") ||
@@ -101,15 +103,19 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
                     ) {
                         N64Diagnostics.mark(this@N64EmulationActivity, "native:message", message)
                     }
-                    if (message.startsWith("N64 STATE") && !message.contains(" E0")) {
-                        handler.postDelayed({
-                            if (!destroyed && statusView.text == message) statusView.visibility = View.GONE
-                        }, 1700L)
+                    if (message.contains(" E0") || message.contains("BOOT E") || message.contains("RUNTIME E")) {
+                        showFatalDialog("Erro N64", message)
+                    } else if (message.startsWith("N64 STATE")) {
+                        Toast.makeText(this@N64EmulationActivity, message, Toast.LENGTH_SHORT).show()
                     }
                 }
 
                 val telemetry = N64NativeBridge.telemetry()
                 applySurfaceFrameRateHint(telemetry.targetFps)
+                if (showFps) {
+                    fpsView.text = formatFps(telemetry.averageFrameMs)
+                    fpsView.visibility = View.VISIBLE
+                }
                 val now = SystemClock.elapsedRealtime()
                 trackAchievementTelemetry(telemetry, now)
                 if (telemetry.sampleWindowFrames >= 90 && now - lastAdaptAt >= 2200L) {
@@ -136,14 +142,12 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
                             }
                         }
                     }
-                    if (runOkPolls >= 5) statusView.visibility = View.GONE
-                } else if (message.contains(" E0") || message.contains("BOOT E") || message.contains("RUNTIME E")) {
-                    statusView.setBackgroundColor(Color.argb(230, 92, 16, 28))
                 }
             }
             val nextPollMs = when {
                 !started -> 220L
                 runOkPolls < 5 -> 350L
+                showFps -> 1000L
                 else -> 1200L
             }
             handler.postDelayed(this, nextPollMs)
@@ -169,6 +173,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
         N64Diagnostics.mark(this, "activity:settings", game.fileName)
         requestedConfig = N64Settings.resolve(this)
         inputConfig = N64InputSettings.resolve(this)
+        showFps = getSharedPreferences(FPS_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SHOW_FPS, false)
         perfSession = N64SmartPerf.Session(this, requestedConfig)
         launchDecision = firstBootDecision(perfSession.initial())
 
@@ -232,22 +237,25 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
             )
         )
 
-        statusView = TextView(this).apply {
-            text = "Preparando $title • ${launchDecision.level.name}…"
+        fpsView = TextView(this).apply {
+            text = "-- FPS"
             setTextColor(Color.WHITE)
             textSize = 11f
-            gravity = Gravity.CENTER
-            maxLines = 5
-            setPadding(dp(12), dp(7), dp(12), dp(7))
-            setBackgroundColor(Color.argb(190, 15, 17, 29))
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setBackgroundColor(Color.argb(140, 0, 0, 0))
+            visibility = if (showFps) View.VISIBLE else View.GONE
         }
         root.addView(
-            statusView,
+            fpsView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply { topMargin = dp(10) }
+                Gravity.TOP or Gravity.START
+            ).apply {
+                topMargin = dp(8)
+                leftMargin = dp(8)
+            }
         )
 
         bootStar = N64RetroStarView(this)
@@ -301,7 +309,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
             }
             menu.add(0, MENU_CONTROLS, 40, if (controlsVisible) "Ocultar controles" else "Mostrar controles")
             menu.add(0, MENU_PERF, 50, "Desempenho agora")
-            menu.add(0, MENU_STATUS, 51, "Mostrar status")
+            menu.add(0, MENU_FPS, 51, if (showFps) "Ocultar FPS" else "Mostrar FPS")
             menu.add(0, MENU_EXIT, 99, "Sair do jogo")
 
             setOnMenuItemClickListener { item ->
@@ -380,10 +388,22 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
                         showPerformanceStatus()
                         true
                     }
-                    item.itemId == MENU_STATUS -> {
-                        statusView.text = N64NativeBridge.lastMessage()
-                        statusView.visibility = View.VISIBLE
-                        runOkPolls = 0
+                    item.itemId == MENU_FPS -> {
+                        showFps = !showFps
+                        getSharedPreferences(FPS_PREFS, Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean(KEY_SHOW_FPS, showFps)
+                            .apply()
+                        if (showFps) {
+                            fpsView.text = if (started) {
+                                formatFps(N64NativeBridge.telemetry().averageFrameMs)
+                            } else {
+                                "-- FPS"
+                            }
+                            fpsView.visibility = View.VISIBLE
+                        } else {
+                            fpsView.visibility = View.GONE
+                        }
                         true
                     }
                     item.itemId == MENU_EXIT -> {
@@ -501,8 +521,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
         achievementAsync { OmniAchievements.recordPerformancePanel(this) }
         val t = N64NativeBridge.telemetry()
         val decision = pendingDecision ?: launchDecision
-        statusView.setBackgroundColor(Color.argb(210, 15, 17, 29))
-        statusView.text = buildString {
+        val summary = buildString {
             append("N64 PERF • ")
             append(decision.level.name)
             append(" • avg ")
@@ -551,7 +570,7 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
             append("%+.2f".format(t.pacingCorrectionPct))
             append("%")
         }
-        statusView.visibility = View.VISIBLE
+        Toast.makeText(this, summary, Toast.LENGTH_LONG).show()
     }
 
     private fun applySurfaceFrameRateHint(fps: Float) {
@@ -575,7 +594,6 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun prepareGameAsync(game: GameEntry) {
-        statusView.text = "N64 • verificando core e ROM…"
         prepareThread = Thread({
             val result = runCatching {
                 N64Diagnostics.mark(applicationContext, "prepare:probe_core")
@@ -599,14 +617,6 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
                 result.onSuccess { (paths, prepared) ->
                     storagePaths = paths
                     preparedRom = prepared.file
-                    statusView.text = buildString {
-                        append("N64 • ")
-                        append(prepared.sourceContainer.label)
-                        append(" • ")
-                        append(prepared.sourceOrder.label)
-                        append(" → z64")
-                        if (prepared.reusedCache) append(" • cache")
-                    }
                     N64Diagnostics.mark(this, "prepare:ui_ready")
                     tryStartSession()
                 }.onFailure { error ->
@@ -632,7 +642,6 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
         }
 
         val decision = pendingDecision ?: launchDecision
-        statusView.text = "N64 • ${decision.level.name} / ${decision.effective.cpuMode.label} / GLES3 + Audio Auto…"
         N64Diagnostics.mark(
             this,
             "session:native_start",
@@ -646,9 +655,22 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     private fun showBootError(message: String) {
         N64Diagnostics.mark(this, "activity:boot_error", message)
-        statusView.text = "N64 BOOT E00 • $message"
-        statusView.setBackgroundColor(Color.argb(230, 92, 16, 28))
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        showFatalDialog("Falha ao iniciar N64", message)
+    }
+
+    private fun showFatalDialog(title: String, message: String) {
+        if (destroyed || isFinishing) return
+        errorDialog?.dismiss()
+        errorDialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("Fechar", null)
+            .show()
+    }
+
+    private fun formatFps(averageFrameMs: Float): String {
+        val fps = if (averageFrameMs > 0f && averageFrameMs.isFinite()) 1000f / averageFrameMs else -1f
+        return if (fps > 0f && fps.isFinite()) "%.1f FPS".format(fps) else "-- FPS"
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -693,6 +715,8 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         destroyed = true
+        errorDialog?.dismiss()
+        errorDialog = null
         handler.removeCallbacksAndMessages(null)
         if (::controls.isInitialized) controls.releaseAll()
         N64NativeBridge.stop()
@@ -846,7 +870,9 @@ class N64EmulationActivity : Activity(), SurfaceHolder.Callback {
         private const val MENU_EDIT_RESET = 7
         private const val MENU_CONTROLS = 8
         private const val MENU_PERF = 9
-        private const val MENU_STATUS = 10
+        private const val MENU_FPS = 10
+        private const val FPS_PREFS = "n64_hud_prefs"
+        private const val KEY_SHOW_FPS = "show_fps"
         private const val MENU_EXIT = 11
         private const val MENU_SAVE_BASE = 100
         private const val MENU_LOAD_BASE = 200

@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,7 +55,7 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
     var vibration by remember { mutableIntStateOf(PSPSettings.vibrationIntensity(context)) }
     var smartOpacity by remember { mutableStateOf(PSPSettings.smartOpacity(context)) }
     var floating by remember { mutableStateOf(PSPSettings.analogFloating(context)) }
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var previewRefresh by remember { mutableIntStateOf(0) }
 
     fun saveCustom(next: PSPSettings.Config) {
@@ -220,8 +221,8 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                         accent = accent
                     ) { saveCustom(config.copy(lowLatencyTiming = it)) }
                     ToggleRow(
-                        "Medidor de desempenho na tela",
-                        "FPS real, tempo de quadro e quedas durante o jogo.",
+                        "Mostrar FPS",
+                        "Exibe apenas o FPS atual durante o jogo.",
                         perfMeter,
                         accent = accent
                     ) {
@@ -288,12 +289,6 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                         floating = it
                         PSPSettings.saveAnalogFloating(context, it)
                     }
-                    Text(
-                        "Arraste os controles na prévia acima (Editar posição). " +
-                            "Redimensionar/ocultar cada botão continua no menu ⋮ dentro do jogo.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 5.dp)
-                    )
                     }
                 }
             }

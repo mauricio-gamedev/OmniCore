@@ -186,8 +186,10 @@ class GamepadOverlayView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         post { suppressLegacyChrome() }
-        post(legacyStatusGuard)
-        post(cheatApplyGuard)
+        if (!previewMode) {
+            post(legacyStatusGuard)
+            post(cheatApplyGuard)
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -207,6 +209,7 @@ class GamepadOverlayView(
             when (child) {
                 is Button -> child.visibility = GONE
                 is TextView -> {
+                    if (child.tag == "omnicore_fps") continue
                     val params = child.layoutParams as? FrameLayout.LayoutParams
                     val gravity = params?.gravity ?: 0
                     if ((gravity and Gravity.BOTTOM) == Gravity.BOTTOM) child.visibility = GONE
@@ -514,7 +517,6 @@ class GamepadOverlayView(
             }
             MotionEvent.ACTION_CANCEL -> {
                 buttonPointerTargets.clear()
-                regionPressed = emptySet()
                 if (config.analogMode == InputSettings.AnalogMode.TANK_ASSIST) stopTankAssistLoop(clearButtons = true)
                 analogPointerId = -1
                 updateAnalog(analogCx, analogCy)
@@ -642,7 +644,10 @@ class GamepadOverlayView(
                 InputSettings.resetControlScales(context, layoutKey)
                 selectedEditKey = null
                 rebuildLayout(width, height)
-                showToast("Layout e tamanhos deste jogo restaurados")
+                showToast(
+                    if (previewMode) "Layout e tamanhos globais restaurados"
+                    else "Layout e tamanhos deste jogo restaurados"
+                )
                 return true
             }
             if (editorButtonRect(3).contains(actionX, actionY)) {
@@ -757,7 +762,7 @@ class GamepadOverlayView(
             "Setas do D-pad",
             "Modo limpo",
             "Opacidade dinâmica",
-            "HUD de performance"
+            "Mostrar FPS"
         )
         val checked = booleanArrayOf(
             config.controlsVisible, config.showLabels, config.showShoulders, config.showStartSelect,
@@ -967,6 +972,7 @@ class GamepadOverlayView(
     }
 
     private fun applyStoredCheats(cheats: List<CheatStore.Cheat> = CheatStore.load(context, gameKey)) {
+        if (previewMode) return
         if (!NativeBridge.isRunning()) return
         NativeBridge.resetCheats()
         cheats.forEachIndexed { index, cheat ->
@@ -1089,19 +1095,19 @@ class GamepadOverlayView(
         val analogChanged = lastAnalogX.isNaN() || abs(dx - lastAnalogX) > 0.0025f || abs(dy - lastAnalogY) > 0.0025f
         val nextDigital = when (config.analogMode) {
             InputSettings.AnalogMode.NATIVE -> {
-                if (analogChanged) NativeBridge.setAnalog(0, dx, dy)
+                if (!previewMode && analogChanged) NativeBridge.setAnalog(0, dx, dy)
                 emptySet()
             }
             InputSettings.AnalogMode.DPAD -> {
-                if (analogChanged) NativeBridge.setAnalog(0, 0f, 0f)
+                if (!previewMode && analogChanged) NativeBridge.setAnalog(0, 0f, 0f)
                 dpadProjection(dx, dy)
             }
             InputSettings.AnalogMode.SMART -> {
-                if (analogChanged) NativeBridge.setAnalog(0, dx, dy)
+                if (!previewMode && analogChanged) NativeBridge.setAnalog(0, dx, dy)
                 dpadProjection(dx, dy)
             }
             InputSettings.AnalogMode.TANK_ASSIST -> {
-                if (analogChanged) NativeBridge.setAnalog(0, 0f, 0f)
+                if (!previewMode && analogChanged) NativeBridge.setAnalog(0, 0f, 0f)
                 tankAssist.updateTarget(dx, dy)
                 if (analogPointerId != -1) {
                     ensureTankAssistLoop()
@@ -1166,8 +1172,10 @@ class GamepadOverlayView(
     private fun commitButtons() {
         val next = regionPressed + analogDpadPressed
         if (next == committedButtons) return
-        (committedButtons - next).forEach { NativeBridge.setButton(it, false) }
-        (next - committedButtons).forEach { NativeBridge.setButton(it, true) }
+        if (!previewMode) {
+            (committedButtons - next).forEach { NativeBridge.setButton(it, false) }
+            (next - committedButtons).forEach { NativeBridge.setButton(it, true) }
+        }
         committedButtons = next
         scheduleRedraw()
     }

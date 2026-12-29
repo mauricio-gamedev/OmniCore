@@ -1,5 +1,6 @@
 package com.omnicore.emulator.ui.n64
 
+import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +36,7 @@ import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.ui.components.SystemSettingsTabs
 import com.omnicore.emulator.emulation.N64GamepadOverlayView
+import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.ToggleRow
 import com.omnicore.emulator.ui.components.TouchControlsPreview
 import com.omnicore.emulator.ui.touch.TouchEditorActivity
@@ -45,7 +48,13 @@ fun N64SettingsScreen(onBack: () -> Unit) {
     val device = remember { N64PerformanceProfile.detect(context) }
     var config by remember { mutableStateOf(N64Settings.resolve(context)) }
     var input by remember { mutableStateOf(N64InputSettings.resolve(context)) }
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var showFps by remember {
+        mutableStateOf(
+            context.getSharedPreferences("n64_hud_prefs", Context.MODE_PRIVATE)
+                .getBoolean("show_fps", false)
+        )
+    }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var previewRefresh by remember { mutableIntStateOf(0) }
 
     fun refreshCore() { config = N64Settings.resolve(context) }
@@ -180,6 +189,18 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                             )
                         }
                     }
+                    ToggleRow(
+                        title = "Mostrar FPS",
+                        subtitle = "Exibe apenas o FPS atual durante o jogo.",
+                        checked = showFps,
+                        accent = accent
+                    ) { enabled ->
+                        showFps = enabled
+                        context.getSharedPreferences("n64_hud_prefs", Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean("show_fps", enabled)
+                            .apply()
+                    }
                     }
                 }
                 item {
@@ -210,7 +231,7 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                             )
                         }
                     )
-                    Text("A/B, Z, L/R, Start, analógico, D-pad e quatro C-buttons com multitouch independente.", style = MaterialTheme.typography.bodySmall)
+                    Text("Botões N64 completos com multitouch.", style = MaterialTheme.typography.bodySmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(N64InputSettings.CButtonMode.entries) { mode ->
                             FilterChip(
@@ -247,27 +268,25 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AssistChip(
-                            onClick = { saveInput(input.copy(touchOpacity = (input.touchOpacity - 0.08f).coerceAtLeast(0.25f))) },
-                            label = { Text("Opacidade −") }
-                        )
-                        Text("${(input.touchOpacity * 100).toInt()}%")
-                        AssistChip(
-                            onClick = { saveInput(input.copy(touchOpacity = (input.touchOpacity + 0.08f).coerceAtMost(1f))) },
-                            label = { Text("Opacidade +") }
-                        )
+                    PercentSlider(
+                        title = "Opacidade geral",
+                        value = (input.touchOpacity * 100).toInt().coerceIn(25, 100),
+                        min = 25,
+                        max = 100,
+                        step = 5,
+                        accent = accent
+                    ) { value ->
+                        saveInput(input.copy(touchOpacity = (value / 100f).coerceIn(0.25f, 1f)))
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AssistChip(
-                            onClick = { saveInput(input.copy(touchScale = (input.touchScale - 0.06f).coerceAtLeast(0.72f))) },
-                            label = { Text("Tamanho −") }
-                        )
-                        Text("${(input.touchScale * 100).toInt()}%")
-                        AssistChip(
-                            onClick = { saveInput(input.copy(touchScale = (input.touchScale + 0.06f).coerceAtMost(1.28f))) },
-                            label = { Text("Tamanho +") }
-                        )
+                    PercentSlider(
+                        title = "Tamanho geral",
+                        value = (input.touchScale * 100).toInt().coerceIn(72, 128),
+                        min = 72,
+                        max = 128,
+                        step = 4,
+                        accent = accent
+                    ) { value ->
+                        saveInput(input.copy(touchScale = (value / 100f).coerceIn(0.72f, 1.28f)))
                     }
                     ToggleRow(
                         title = "Fade automático",

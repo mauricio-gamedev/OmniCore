@@ -1,6 +1,7 @@
 package com.omnicore.emulator.ui.ps1
 
 import android.content.Intent
+import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -55,7 +57,10 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
     var touchScale by remember {
         mutableIntStateOf((InputSettings.resolve(context).touchScale * 100).toInt())
     }
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var showFps by remember {
+        mutableStateOf(InputSettings.resolve(context).showPerformanceHud)
+    }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var previewRefresh by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
@@ -222,6 +227,18 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
                             config.frameskipAuto,
                             accent
                         ) { saveCustom(config.copy(frameskipAuto = it)) }
+                        ToggleRow(
+                            "Mostrar FPS",
+                            "Exibe apenas o FPS atual durante o jogo.",
+                            showFps,
+                            accent
+                        ) { enabled ->
+                            showFps = enabled
+                            context.getSharedPreferences("input_settings", Context.MODE_PRIVATE)
+                                .edit()
+                                .putBoolean("show_performance_hud", enabled)
+                                .apply()
+                        }
                     }
                 }
             }
@@ -256,7 +273,6 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
                             Ps1Settings.saveDualShock(context, it)
                             config = Ps1Settings.resolve(context)
                         }
-                        SectionNote("Posições arrastadas aqui valem como layout geral; dentro do jogo o editor continua disponível por jogo.")
                     }
                 }
             }
