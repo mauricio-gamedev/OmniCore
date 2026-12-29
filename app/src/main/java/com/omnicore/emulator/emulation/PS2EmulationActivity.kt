@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.Process
 import android.view.Gravity
 import android.view.InputDevice
@@ -55,9 +56,19 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var started = false
     @Volatile private var surfaceValid = false
     @Volatile private var bootedWhileDetached = false
+    @Volatile private var pendingSurfaceRetry = false
     @Volatile private var perfActive = false
     private val perfLock = Any()
     private var errorDialog: AlertDialog? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var transientBootRetries = 0
+    private val retryBootRunnable = Runnable {
+        if (!destroyed && !started && !booting && surfaceValid && ::surfaceView.isInitialized &&
+            surfaceView.holder.surface.isValid
+        ) {
+            attemptBoot()
+        }
+    }
 
     private var classicReady = false
     private var controlsVisible = true
@@ -233,6 +244,8 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         backend.attachSurface(holder.surface)
         if (bootedWhileDetached && !started && surfaceValid && !destroyed) {
             bootedWhileDetached = false
+            pendingSurfaceRetry = false
+            transientBootRetries = 0
             started = true
             if (!manualPaused && !controls.isEditMode()) {
                 backend.resume()
@@ -240,18 +253,33 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             }
             return
         }
-        attemptBoot()
+        if (surfaceValid) {
+            transientBootRetries = 0
+            if (booting) {
+                pendingSurfaceRetry = true
+            } else {
+                attemptBoot()
+            }
+        }
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         surfaceValid = holder.surface.isValid
         configureDisplayPacing(holder.surface)
         backend.attachSurface(holder.surface)
-        attemptBoot()
+        if (surfaceValid) {
+            transientBootRetries = 0
+            if (booting) {
+                pendingSurfaceRetry = true
+            } else {
+                attemptBoot()
+            }
+        }
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceValid = false
+        mainHandler.removeCallbacks(retryBootRunnable)
         stopPerfSampler()
         controls.releaseAll()
         backend.releaseAllInput()
@@ -296,6 +324,9 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                 booting = false
                 when (result) {
                     is PS2Backend.BootResult.Started -> {
+                        pendingSurfaceRetry = false
+                        transientBootRetries = 0
+                        mainHandler.removeCallbacks(retryBootRunnable)
                         if (!surfaceValid || !surfaceView.holder.surface.isValid) {
                             bootedWhileDetached = true
                             backend.pause()
@@ -306,16 +337,18 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                         startPerfSampler()
                     }
                     is PS2Backend.BootResult.Rejected -> {
-                        if (result.reason.contains("surface is not ready", ignoreCase = true) ||
-                            result.reason.contains("surface not ready", ignoreCase = true)
-                        ) {
-                            // Transient: wait for the next surfaceCreated/surfaceChanged to retry attemptBoot().
+                        if (isTransientSurfaceReason(result.reason)) {
+                            handleTransientBootRetry()
                         } else {
                             showFatalDialog("Boot PS2 rejeitado", result.reason)
                         }
                     }
                     is PS2Backend.BootResult.Failed -> {
-                        showFatalDialog("Falha ao iniciar PS2", result.reason)
+                        if (result.recoverable && handleTransientBootRetry()) {
+                            // Transient/recoverable failure: retry scheduled or awaiting valid Surface.
+                        } else {
+                            showFatalDialog("Falha ao iniciar PS2", result.reason)
+                        }
                     }
                 }
             }
@@ -323,6 +356,25 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             priority = Thread.NORM_PRIORITY
             start()
         }
+    }
+
+    private fun isTransientSurfaceReason(reason: String): Boolean =
+        reason.contains("surface is not ready", ignoreCase = true) ||
+            reason.contains("surface not ready", ignoreCase = true)
+
+    private fun handleTransientBootRetry(): Boolean {
+        if (surfaceValid && ::surfaceView.isInitialized && surfaceView.holder.surface.isValid) {
+            if (pendingSurfaceRetry || transientBootRetries < MAX_TRANSIENT_BOOT_RETRIES) {
+                pendingSurfaceRetry = false
+                transientBootRetries++
+                mainHandler.removeCallbacks(retryBootRunnable)
+                mainHandler.postDelayed(retryBootRunnable, BOOT_RETRY_DELAY_MS)
+                return true
+            }
+            return false
+        }
+        pendingSurfaceRetry = true
+        return true
     }
 
     private fun showQuickMenu(anchor: View) {
@@ -611,6 +663,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         destroyed = true
+        mainHandler.removeCallbacks(retryBootRunnable)
         errorDialog?.dismiss()
         errorDialog = null
         stopPerfSampler()
@@ -685,6 +738,8 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         private const val KEY_SHOW_FPS = "show_fps"
 
         private const val PERF_SAMPLE_MS = 1200L
+        private const val BOOT_RETRY_DELAY_MS = 120L
+        private const val MAX_TRANSIENT_BOOT_RETRIES = 3
 
         private const val MENU_PAUSE = 1
         private const val MENU_SAVE_BASE = 100

@@ -88,7 +88,14 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             if (destroyed || !activityResumed) return
             if (started) {
                 val attach = PSPNativeBridge.attachStatus(sessionGeneration)
+                val currentSurfaceGen = surfaceGeneration
                 if (pendingAttachSurfaceGeneration >= 0 &&
+                    pendingAttachSurfaceGeneration != currentSurfaceGen
+                ) {
+                    pendingAttachSurfaceGeneration = -1
+                }
+                if (pendingAttachSurfaceGeneration >= 0 &&
+                    pendingAttachSurfaceGeneration == currentSurfaceGen &&
                     attach.surfaceGeneration == pendingAttachSurfaceGeneration.toLong()
                 ) {
                     when (attach.state) {
@@ -132,7 +139,9 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         else -> Unit
                     }
                 } else if (attach.state == PSPNativeBridge.AttachState.DETACHED &&
-                    attachedSurfaceGeneration >= 0 && pendingAttachSurfaceGeneration < 0
+                    attachedSurfaceGeneration == currentSurfaceGen &&
+                    pendingAttachSurfaceGeneration < 0 &&
+                    surfaceReady
                 ) {
                     attachedSurfaceGeneration = -1
                     setPausedNative(true)
@@ -330,6 +339,9 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             return true
         }
         val queued = PSPNativeBridge.attachSurface(surface, sessionGeneration, currentGen.toLong())
+        if (currentGen != surfaceGeneration) {
+            return false
+        }
         if (queued) {
             // Confirm attachedSurfaceGeneration only after the native EGL attach succeeds.
             pendingAttachSurfaceGeneration = currentGen
