@@ -140,6 +140,7 @@ std::uint64_t LibretroHost::start(ANativeWindow* window, RuntimeConfig config) {
     // and left re-entered games on a black screen until the app died.
     std::lock_guard<std::mutex> lifecycleLock(lifecycleMutex_);
     stopLocked();
+    setMessage("");
     if (!window || config.romPath.empty() || config.systemDir.empty() || config.saveDir.empty()) {
         setMessage("PSP: argumentos de inicialização inválidos.");
         return 0;
@@ -197,6 +198,14 @@ std::uint64_t LibretroHost::start(ANativeWindow* window, RuntimeConfig config) {
         success = completed && startupSuccess_;
     }
     if (!success) {
+        if (!completed) {
+            setMessage("PSP: tempo esgotado ao inicializar o PPSSPP.");
+        } else {
+            const std::string current = lastMessage();
+            if (current.empty() || current == "Carregando PPSSPP...") {
+                setMessage("PSP: falha ao inicializar o PPSSPP.");
+            }
+        }
         stopRequested_.store(true, std::memory_order_release);
         startupCondition_.notify_all();
         stopLocked();
@@ -209,6 +218,7 @@ void LibretroHost::stop(std::uint64_t generation) {
     std::lock_guard<std::mutex> lifecycleLock(lifecycleMutex_);
     if (!isCurrentSession(generation)) return;  // stale Activity: not ours to kill
     stopLocked();
+    setMessage("");
 }
 
 void LibretroHost::stopLocked() {
@@ -675,7 +685,10 @@ void LibretroHost::resetApi() {
 }
 
 bool LibretroHost::initEgl() {
-    if (!window_) return false;
+    if (!window_) {
+        setMessage("PSP: janela gráfica ausente para inicializar EGL.");
+        return false;
+    }
     display_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (display_ == EGL_NO_DISPLAY) {
         setMessage("PSP: eglGetDisplay falhou.");
@@ -1542,16 +1555,19 @@ void LibretroHost::run() {
     try {
         if (!initEgl()) {
             logLifecycle("initEgl", sessionGeneration_.load(std::memory_order_acquire), false);
-            markStartup(false, lastMessage());
+            const std::string error = lastMessage();
+            markStartup(false, error.empty() ? "PSP: falha ao inicializar EGL." : error);
             goto cleanup;
         }
         logLifecycle("initEgl", sessionGeneration_.load(std::memory_order_acquire), true);
         if (!initPresenter()) {
-            markStartup(false, lastMessage());
+            const std::string error = lastMessage();
+            markStartup(false, error.empty() ? "PSP: falha ao inicializar o apresentador gráfico." : error);
             goto cleanup;
         }
         if (!loadApi()) {
-            markStartup(false, lastMessage());
+            const std::string error = lastMessage();
+            markStartup(false, error.empty() ? "PSP: falha ao carregar o PPSSPP." : error);
             goto cleanup;
         }
 
@@ -1730,7 +1746,12 @@ cleanup:
     destroyEgl();
     resetApi();
     active_ = nullptr;
-    markStartup(false, lastMessage());
+    const std::string finalMessage = lastMessage();
+    markStartup(
+        false,
+        finalMessage.empty() || finalMessage == "Carregando PPSSPP..."
+            ? "PSP: falha ao inicializar o PPSSPP."
+            : finalMessage);
 }
 
 bool LibretroHost::environmentCallback(unsigned cmd, void* data) {

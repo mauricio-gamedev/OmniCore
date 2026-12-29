@@ -42,6 +42,7 @@ import com.omnicore.emulator.ui.theme.OmniTextSoft
 fun TouchControlsPreview(
     accent: Color,
     refreshKey: Any?,
+    refreshTrigger: Int = 0,
     factory: (Context) -> View,
     update: (View) -> Unit = {},
     onEditFullscreen: () -> Unit
@@ -82,7 +83,7 @@ fun TouchControlsPreview(
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.align(Alignment.Center)
             )
-            key(refreshKey) {
+            key(refreshKey, refreshTrigger) {
                 AndroidView(
                     factory = factory,
                     update = update,

@@ -2,6 +2,7 @@ package com.omnicore.emulator.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -27,17 +29,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.omnicore.emulator.ui.theme.OmniBlack
 import com.omnicore.emulator.ui.theme.OmniSurface
@@ -50,6 +55,9 @@ import com.omnicore.emulator.ui.theme.OmniTextSoft
  * order — Preset, Gráficos, Sistema/Áudio, Controles touch,
  * Analógico, Extras — and the same controls.
  */
+/** Shared tab labels for the four system settings screens. */
+val SystemSettingsTabs = listOf("Visão geral", "Imagem", "Sistema", "Controles")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsPage(
@@ -59,6 +67,9 @@ fun SettingsPage(
     badge: String,
     onBack: () -> Unit,
     userScrollEnabled: Boolean = true,
+    tabs: List<String>? = null,
+    selectedTab: Int = 0,
+    onTabSelected: ((Int) -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -98,13 +109,73 @@ fun SettingsPage(
             )
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.padding(padding).fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            userScrollEnabled = userScrollEnabled,
-            content = content
-        )
+        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            if (!tabs.isNullOrEmpty() && onTabSelected != null) {
+                SettingsTabBar(
+                    tabs = tabs,
+                    selectedIndex = selectedTab.coerceIn(0, tabs.lastIndex),
+                    accent = accent,
+                    onSelect = onTabSelected
+                )
+            }
+            key(selectedTab) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    userScrollEnabled = userScrollEnabled,
+                    content = content
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Material 3 Expressive AMOLED tab selector using the system's accent color.
+ * Selection stays in local remembered state (no persistence key).
+ */
+@Composable
+fun SettingsTabBar(
+    tabs: List<String>,
+    selectedIndex: Int,
+    accent: Color,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(OmniSurface)
+            .horizontalScroll(rememberScrollState())
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        tabs.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Surface(
+                onClick = { onSelect(index) },
+                shape = RoundedCornerShape(18.dp),
+                color = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) accent else OmniTextSoft,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }
 

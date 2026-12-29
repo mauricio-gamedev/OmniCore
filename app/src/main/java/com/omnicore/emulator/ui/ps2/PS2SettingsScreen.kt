@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,6 +34,7 @@ import com.omnicore.emulator.model.ConsoleSystem
 import com.omnicore.emulator.ui.components.SectionNote
 import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
+import com.omnicore.emulator.ui.components.SystemSettingsTabs
 import com.omnicore.emulator.emulation.PS2GamepadOverlayView
 import com.omnicore.emulator.ui.components.ToggleRow
 import com.omnicore.emulator.ui.components.TouchControlsPreview
@@ -54,6 +56,8 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
     var config by remember { mutableStateOf(PS2Settings.resolve(context)) }
     var input by remember { mutableStateOf(PS2InputSettings.resolve(context)) }
     var bios by remember { mutableStateOf(PS2BiosManager.read(context)) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var previewRefresh by remember { mutableIntStateOf(0) }
 
     val biosPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) bios = PS2BiosManager.save(context, uri)
@@ -77,7 +81,8 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
     val touchEditor = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-                        input = PS2InputSettings.resolve(context)
+        input = PS2InputSettings.resolve(context)
+        previewRefresh++
     }
 
     SettingsPage(
@@ -86,7 +91,12 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
         accent = accent,
         badge = "PS2",
         onBack = onBack,
+        tabs = SystemSettingsTabs,
+        selectedTab = selectedTab,
+        onTabSelected = { selectedTab = it },
     ) {
+        when (selectedTab) {
+            0 -> {
                 item {
                     SettingsSection("Extras · Perfil do aparelho", accent) {
                     Row(
@@ -130,6 +140,16 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                 }
 
                 item {
+                    SettingsSection("Extras", accent) {
+                    SectionNote(
+                        "Esses ajustes pertencem somente ao PS2. O emucore PCSX2 é carregado apenas no processo :ps2; abrir esta tela não toca nos runtimes PS1/N64.",
+                    )
+                    }
+                }
+            }
+
+            1 -> {
+                item {
                     SettingsSection("Gráficos · Renderer", accent) {
                     Text(
                         "Automático delega a escolha ao próprio PCSX2. OmniCore não força Vulkan/OpenGL por telemetria e não grava mudanças para o próximo boot.",
@@ -165,7 +185,9 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                     )
                     }
                 }
+            }
 
+            2 -> {
                 item {
                     SettingsSection("Sistema · BIOS do usuário", accent) {
                     Text(
@@ -244,12 +266,15 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                     )
                     }
                 }
+            }
 
+            else -> {
                 item {
                     SettingsSection("Controles touch", accent) {
                     TouchControlsPreview(
                         accent = accent,
                         refreshKey = input,
+                        refreshTrigger = previewRefresh,
                         factory = { ctx ->
                             PS2GamepadOverlayView(ctx, input, { _, _ -> }, { _, _ -> })
                         },
@@ -344,13 +369,7 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                     }
                     }
                 }
-
-                item {
-                    SettingsSection("Extras", accent) {
-                    SectionNote(
-                        "Esses ajustes pertencem somente ao PS2. O emucore PCSX2 é carregado apenas no processo :ps2; abrir esta tela não toca nos runtimes PS1/N64.",
-                    )
-                    }
-                }
+            }
+        }
     }
 }
