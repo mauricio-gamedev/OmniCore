@@ -34,6 +34,7 @@ import com.omnicore.emulator.performance.PS2SmartPerf
 import com.omnicore.emulator.settings.PS2InputSettings
 import com.omnicore.emulator.settings.PS2Settings
 import com.virtualapplications.play.InputManagerConstants
+import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -57,14 +58,16 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var surfaceValid = false
     @Volatile private var bootedWhileDetached = false
     @Volatile private var pendingSurfaceRetry = false
+    @Volatile private var fatalBootFailed = false
     @Volatile private var perfActive = false
     private val perfLock = Any()
     private var errorDialog: AlertDialog? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var transientBootRetries = 0
+    private var lastCreatedSurface = WeakReference<Surface?>(null)
     private val retryBootRunnable = Runnable {
-        if (!destroyed && !started && !booting && surfaceValid && ::surfaceView.isInitialized &&
-            surfaceView.holder.surface.isValid
+        if (!destroyed && !fatalBootFailed && !started && !booting && !bootedWhileDetached &&
+            surfaceValid && ::surfaceView.isInitialized && surfaceView.holder.surface.isValid
         ) {
             attemptBoot()
         }
@@ -242,9 +245,10 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         surfaceValid = holder.surface.isValid
         configureDisplayPacing(holder.surface)
         backend.attachSurface(holder.surface)
+        if (destroyed || fatalBootFailed) return
         if (bootedWhileDetached && !started && surfaceValid && !destroyed) {
             bootedWhileDetached = false
-            pendingSurfaceRetry = false
+            cancelPendingBootRetry()
             transientBootRetries = 0
             started = true
             if (!manualPaused && !controls.isEditMode()) {
@@ -254,10 +258,15 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             return
         }
         if (surfaceValid) {
-            transientBootRetries = 0
+            if (lastCreatedSurface.get() !== holder.surface) {
+                lastCreatedSurface = WeakReference(holder.surface)
+                transientBootRetries = 0
+            }
+            mainHandler.removeCallbacks(retryBootRunnable)
             if (booting) {
                 pendingSurfaceRetry = true
             } else {
+                pendingSurfaceRetry = false
                 attemptBoot()
             }
         }
@@ -267,11 +276,13 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         surfaceValid = holder.surface.isValid
         configureDisplayPacing(holder.surface)
         backend.attachSurface(holder.surface)
+        if (destroyed || fatalBootFailed) return
         if (surfaceValid) {
-            transientBootRetries = 0
+            mainHandler.removeCallbacks(retryBootRunnable)
             if (booting) {
                 pendingSurfaceRetry = true
             } else {
+                pendingSurfaceRetry = false
                 attemptBoot()
             }
         }
@@ -279,6 +290,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceValid = false
+        lastCreatedSurface.clear()
         mainHandler.removeCallbacks(retryBootRunnable)
         stopPerfSampler()
         controls.releaseAll()
@@ -288,9 +300,10 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun attemptBoot() {
-        if (!classicReady || destroyed || started || booting || bootedWhileDetached) return
+        if (!classicReady || destroyed || fatalBootFailed || started || booting || bootedWhileDetached) return
         val surface = surfaceView.holder.surface
         if (!surface.isValid || !surfaceValid) return
+        mainHandler.removeCallbacks(retryBootRunnable)
 
         capabilities = backend.probe()
         if (!capabilities.available) {
@@ -317,16 +330,15 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                 )
             )
             runOnUiThread {
-                if (destroyed) {
+                if (destroyed || fatalBootFailed) {
                     booting = false
                     return@runOnUiThread
                 }
                 booting = false
                 when (result) {
                     is PS2Backend.BootResult.Started -> {
-                        pendingSurfaceRetry = false
+                        cancelPendingBootRetry()
                         transientBootRetries = 0
-                        mainHandler.removeCallbacks(retryBootRunnable)
                         if (!surfaceValid || !surfaceView.holder.surface.isValid) {
                             bootedWhileDetached = true
                             backend.pause()
@@ -337,8 +349,8 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                         startPerfSampler()
                     }
                     is PS2Backend.BootResult.Rejected -> {
-                        if (isTransientSurfaceReason(result.reason)) {
-                            handleTransientBootRetry()
+                        if (isTransientSurfaceReason(result.reason) && handleTransientBootRetry()) {
+                            // Transient surface rejection: retry scheduled or awaiting valid Surface.
                         } else {
                             showFatalDialog("Boot PS2 rejeitado", result.reason)
                         }
@@ -363,18 +375,29 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             reason.contains("surface not ready", ignoreCase = true)
 
     private fun handleTransientBootRetry(): Boolean {
+        if (fatalBootFailed || destroyed) return false
         if (surfaceValid && ::surfaceView.isInitialized && surfaceView.holder.surface.isValid) {
-            if (pendingSurfaceRetry || transientBootRetries < MAX_TRANSIENT_BOOT_RETRIES) {
+            if (transientBootRetries < MAX_TRANSIENT_BOOT_RETRIES) {
                 pendingSurfaceRetry = false
                 transientBootRetries++
                 mainHandler.removeCallbacks(retryBootRunnable)
                 mainHandler.postDelayed(retryBootRunnable, BOOT_RETRY_DELAY_MS)
                 return true
             }
+            cancelPendingBootRetry()
             return false
         }
-        pendingSurfaceRetry = true
-        return true
+        if (transientBootRetries < MAX_TRANSIENT_BOOT_RETRIES) {
+            pendingSurfaceRetry = true
+            return true
+        }
+        cancelPendingBootRetry()
+        return false
+    }
+
+    private fun cancelPendingBootRetry() {
+        mainHandler.removeCallbacks(retryBootRunnable)
+        pendingSurfaceRetry = false
     }
 
     private fun showQuickMenu(anchor: View) {
@@ -519,6 +542,8 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         if (fps >= 0f && fps.isFinite()) "${fmt(fps)} FPS" else "-- FPS"
 
     private fun showFatalDialog(title: String, message: String) {
+        fatalBootFailed = true
+        cancelPendingBootRetry()
         if (destroyed || isFinishing) return
         errorDialog?.dismiss()
         errorDialog = AlertDialog.Builder(this)
@@ -663,7 +688,8 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         destroyed = true
-        mainHandler.removeCallbacks(retryBootRunnable)
+        lastCreatedSurface.clear()
+        cancelPendingBootRetry()
         errorDialog?.dismiss()
         errorDialog = null
         stopPerfSampler()

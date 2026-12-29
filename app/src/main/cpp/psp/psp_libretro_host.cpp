@@ -156,6 +156,7 @@ std::uint64_t LibretroHost::start(ANativeWindow* window, RuntimeConfig config) {
     running_.store(false, std::memory_order_release);
     gameLoaded_.store(false, std::memory_order_release);
     surfaceAttached_.store(false, std::memory_order_release);
+    firstSwapConfirmed_ = false;
     buttons_.store(0, std::memory_order_release);
     analogX_.store(0, std::memory_order_release);
     analogY_.store(0, std::memory_order_release);
@@ -237,6 +238,7 @@ void LibretroHost::stopLocked() {
     running_.store(false, std::memory_order_release);
     gameLoaded_.store(false, std::memory_order_release);
     surfaceAttached_.store(false, std::memory_order_release);
+    firstSwapConfirmed_ = false;
     {
         std::lock_guard<std::mutex> lock(surfaceMutex_);
         if (pendingWindow_) ANativeWindow_release(pendingWindow_);
@@ -309,7 +311,13 @@ void LibretroHost::processSurfaceRequests() {
         detachPending_ = false;
     }
     if (!attachWindow && !detach) return;
+    auto isStaleAttach = [this, requestSurfaceGen]() {
+        std::lock_guard<std::mutex> lock(surfaceMutex_);
+        return pendingWindow_ != nullptr || detachPending_ ||
+            requestSurfaceGen < attachResultSurfaceGeneration_;
+    };
     if (display_ == EGL_NO_DISPLAY || eglContext_ == EGL_NO_CONTEXT) {
+        bool shouldPause = !attachWindow;
         if (attachWindow) {
             ANativeWindow_release(attachWindow);
             std::lock_guard<std::mutex> lock(surfaceMutex_);
@@ -319,9 +327,10 @@ void LibretroHost::processSurfaceRequests() {
                 attachResultSurfaceGeneration_ = requestSurfaceGen;
                 lastAttachEglError_ = EGL_NOT_INITIALIZED;
                 lastAttachError_ = "Contexto EGL indisponível.";
+                shouldPause = true;
             }
         }
-        paused_.store(true, std::memory_order_release);
+        if (shouldPause) paused_.store(true, std::memory_order_release);
         return;
     }
 
@@ -357,6 +366,7 @@ void LibretroHost::processSurfaceRequests() {
         // underneath. The pbuffer dies after a successful attach or
         // in destroyEgl(); the config belongs to the session.
         surfaceAttached_.store(false, std::memory_order_release);
+        firstSwapConfirmed_ = false;
         if (window_) {
             ANativeWindow_release(window_);
             window_ = nullptr;
@@ -374,9 +384,61 @@ void LibretroHost::processSurfaceRequests() {
     }
 
     // Attach (possibly replacing a previous window surface).
+    if (isStaleAttach()) {
+        ANativeWindow_release(attachWindow);
+        return;
+    }
     if (attachWindow == window_ &&
         surfaceAttached_.load(std::memory_order_acquire) &&
         eglSurface_ != EGL_NO_SURFACE) {
+        if (!firstSwapConfirmed_) {
+            presentFrame();
+            if (eglSwapBuffers(display_, eglSurface_) != EGL_TRUE) {
+                const EGLint swapErr = eglGetError();
+                if (pbufferSurface_ == EGL_NO_SURFACE && eglConfig_ != nullptr) {
+                    const EGLint pbufferAttributes[] = {
+                        EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE
+                    };
+                    pbufferSurface_ = eglCreatePbufferSurface(
+                        display_, eglConfig_, pbufferAttributes);
+                }
+                if (pbufferSurface_ != EGL_NO_SURFACE) {
+                    eglMakeCurrent(display_, pbufferSurface_, pbufferSurface_, eglContext_);
+                } else {
+                    eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                }
+                eglDestroySurface(display_, eglSurface_);
+                eglSurface_ = EGL_NO_SURFACE;
+                if (window_) {
+                    ANativeWindow_release(window_);
+                    window_ = nullptr;
+                }
+                surfaceAttached_.store(false, std::memory_order_release);
+                firstSwapConfirmed_ = false;
+                ANativeWindow_release(attachWindow);
+                bool isCurrent = false;
+                {
+                    std::lock_guard<std::mutex> lock(surfaceMutex_);
+                    if (pendingWindow_ == nullptr && !detachPending_ &&
+                        requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                        isCurrent = true;
+                        attachState_ = AttachState::Failed;
+                        attachResultSurfaceGeneration_ = requestSurfaceGen;
+                        lastAttachEglError_ = swapErr;
+                        lastAttachError_ = "Falha ao apresentar primeiro frame (eglSwapBuffers).";
+                    }
+                }
+                if (isCurrent) paused_.store(true, std::memory_order_release);
+                __android_log_print(ANDROID_LOG_WARN, "OmniCore-PSP",
+                    "lifecycle attach same-window swapBuffers failed gen=%llu sgen=%llu err=0x%x",
+                    static_cast<unsigned long long>(sessionGeneration_.load(std::memory_order_acquire)),
+                    static_cast<unsigned long long>(requestSurfaceGen),
+                    static_cast<unsigned>(swapErr));
+                logLifecycle("attach", sessionGeneration_.load(std::memory_order_acquire), false);
+                return;
+            }
+            firstSwapConfirmed_ = true;
+        }
         ANativeWindow_release(attachWindow);
         {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
@@ -423,17 +485,19 @@ void LibretroHost::processSurfaceRequests() {
     if (eglConfig_ == nullptr) {
         const EGLint err = eglGetError();
         ANativeWindow_release(attachWindow);
-        paused_.store(true, std::memory_order_release);
+        bool isCurrent = false;
         {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
             if (pendingWindow_ == nullptr && !detachPending_ &&
                 requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                isCurrent = true;
                 attachState_ = AttachState::Failed;
                 attachResultSurfaceGeneration_ = requestSurfaceGen;
                 lastAttachEglError_ = err;
                 lastAttachError_ = "Falha ao escolher configuração EGL ES2.";
             }
         }
+        if (isCurrent) paused_.store(true, std::memory_order_release);
         __android_log_print(ANDROID_LOG_WARN, "OmniCore-PSP",
             "lifecycle attach config failed gen=%llu sgen=%llu err=0x%x",
             static_cast<unsigned long long>(sessionGeneration_.load(std::memory_order_acquire)),
@@ -458,17 +522,19 @@ void LibretroHost::processSurfaceRequests() {
     if (newSurface == EGL_NO_SURFACE) {
         const EGLint err = eglGetError();
         ANativeWindow_release(attachWindow);
-        paused_.store(true, std::memory_order_release);
+        bool isCurrent = false;
         {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
             if (pendingWindow_ == nullptr && !detachPending_ &&
                 requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                isCurrent = true;
                 attachState_ = AttachState::Failed;
                 attachResultSurfaceGeneration_ = requestSurfaceGen;
                 lastAttachEglError_ = err;
                 lastAttachError_ = "Falha ao recriar a superfície EGL.";
             }
         }
+        if (isCurrent) paused_.store(true, std::memory_order_release);
         __android_log_print(ANDROID_LOG_WARN, "OmniCore-PSP",
             "lifecycle attach createWindowSurface failed gen=%llu sgen=%llu err=0x%x",
             static_cast<unsigned long long>(sessionGeneration_.load(std::memory_order_acquire)),
@@ -481,17 +547,19 @@ void LibretroHost::processSurfaceRequests() {
         const EGLint err = eglGetError();
         eglDestroySurface(display_, newSurface);
         ANativeWindow_release(attachWindow);
-        paused_.store(true, std::memory_order_release);
+        bool isCurrent = false;
         {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
             if (pendingWindow_ == nullptr && !detachPending_ &&
                 requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                isCurrent = true;
                 attachState_ = AttachState::Failed;
                 attachResultSurfaceGeneration_ = requestSurfaceGen;
                 lastAttachEglError_ = err;
                 lastAttachError_ = "Falha ao ativar a superfície EGL.";
             }
         }
+        if (isCurrent) paused_.store(true, std::memory_order_release);
         __android_log_print(ANDROID_LOG_WARN, "OmniCore-PSP",
             "lifecycle attach makeCurrent failed gen=%llu sgen=%llu err=0x%x",
             static_cast<unsigned long long>(sessionGeneration_.load(std::memory_order_acquire)),
@@ -501,6 +569,38 @@ void LibretroHost::processSurfaceRequests() {
         return;
     }
     eglSwapInterval(display_, 0);
+    if (isStaleAttach()) {
+        const bool restoredOld =
+            eglSurface_ != EGL_NO_SURFACE &&
+            eglMakeCurrent(display_, eglSurface_, eglSurface_, eglContext_) == EGL_TRUE;
+        if (!restoredOld) {
+            if (pbufferSurface_ == EGL_NO_SURFACE && eglConfig_ != nullptr) {
+                const EGLint pbufferAttributes[] = {
+                    EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE
+                };
+                pbufferSurface_ = eglCreatePbufferSurface(
+                    display_, eglConfig_, pbufferAttributes);
+            }
+            if (pbufferSurface_ != EGL_NO_SURFACE) {
+                eglMakeCurrent(display_, pbufferSurface_, pbufferSurface_, eglContext_);
+            } else {
+                eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            }
+            if (eglSurface_ != EGL_NO_SURFACE) {
+                eglDestroySurface(display_, eglSurface_);
+                eglSurface_ = EGL_NO_SURFACE;
+            }
+            if (window_) {
+                ANativeWindow_release(window_);
+                window_ = nullptr;
+            }
+            surfaceAttached_.store(false, std::memory_order_release);
+            firstSwapConfirmed_ = false;
+        }
+        eglDestroySurface(display_, newSurface);
+        ANativeWindow_release(attachWindow);
+        return;
+    }
     EGLSurface oldSurface = eglSurface_;
     ANativeWindow* oldWindow = window_;
     eglSurface_ = newSurface;
@@ -529,17 +629,20 @@ void LibretroHost::processSurfaceRequests() {
         eglSurface_ = EGL_NO_SURFACE;
         window_ = nullptr;
         surfaceAttached_.store(false, std::memory_order_release);
-        paused_.store(true, std::memory_order_release);
+        firstSwapConfirmed_ = false;
+        bool isCurrent = false;
         {
             std::lock_guard<std::mutex> lock(surfaceMutex_);
             if (pendingWindow_ == nullptr && !detachPending_ &&
                 requestSurfaceGen >= attachResultSurfaceGeneration_) {
+                isCurrent = true;
                 attachState_ = AttachState::Failed;
                 attachResultSurfaceGeneration_ = requestSurfaceGen;
                 lastAttachEglError_ = swapErr;
                 lastAttachError_ = "Falha ao apresentar primeiro frame (eglSwapBuffers).";
             }
         }
+        if (isCurrent) paused_.store(true, std::memory_order_release);
         __android_log_print(ANDROID_LOG_WARN, "OmniCore-PSP",
             "lifecycle attach first swapBuffers failed gen=%llu sgen=%llu err=0x%x",
             static_cast<unsigned long long>(sessionGeneration_.load(std::memory_order_acquire)),
@@ -548,7 +651,8 @@ void LibretroHost::processSurfaceRequests() {
         logLifecycle("attach", sessionGeneration_.load(std::memory_order_acquire), false);
         return;
     }
-    if (pbufferSurface_ != EGL_NO_SURFACE) {
+    firstSwapConfirmed_ = true;
+    if (pbufferSurface_ != EGL_NO_SURFACE && !isStaleAttach()) {
         // The window surface is current now; the detach pbuffer can go.
         eglDestroySurface(display_, pbufferSurface_);
         pbufferSurface_ = EGL_NO_SURFACE;
@@ -954,6 +1058,7 @@ bool LibretroHost::initEgl() {
     }
     eglSwapInterval(display_, 0);
     surfaceAttached_.store(true, std::memory_order_release);
+    firstSwapConfirmed_ = false;
     return true;
 }
 
@@ -1857,10 +1962,17 @@ void LibretroHost::run() {
                         // Surface lost under us (picker/minimize race):
                         // detach and wait for reattach instead of killing
                         // the session and forcing a game reload.
-                        detachSurface(sessionGeneration_.load(
-                            std::memory_order_acquire));
-                        processSurfaceRequests();
+                        // Preserve any newer pending attach already queued.
+                        bool queuedDetach = false;
                         {
+                            std::lock_guard<std::mutex> lock(surfaceMutex_);
+                            if (pendingWindow_ == nullptr) {
+                                detachPending_ = true;
+                                queuedDetach = true;
+                            }
+                        }
+                        processSurfaceRequests();
+                        if (queuedDetach) {
                             std::lock_guard<std::mutex> lock(surfaceMutex_);
                             if (pendingWindow_ == nullptr &&
                                 !surfaceAttached_.load(std::memory_order_acquire) &&
@@ -1872,6 +1984,7 @@ void LibretroHost::run() {
                         havePreviousFrame = false;
                         continue;
                     }
+                    firstSwapConfirmed_ = true;
                 } else {
                     havePreviousFrame = false;
                     continue;

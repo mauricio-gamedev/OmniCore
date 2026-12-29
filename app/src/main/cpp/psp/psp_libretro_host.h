@@ -185,6 +185,7 @@ private:
     EGLSurface pbufferSurface_ = EGL_NO_SURFACE;
     EGLContext eglContext_ = EGL_NO_CONTEXT;
     std::atomic<bool> surfaceAttached_{false};
+    bool firstSwapConfirmed_ = false;
     mutable std::mutex surfaceMutex_;
     ANativeWindow* pendingWindow_ = nullptr;
     std::uint64_t pendingSurfaceGeneration_ = 0;
