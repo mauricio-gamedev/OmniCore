@@ -43,6 +43,47 @@ object PSPNativeBridge {
      * Every session-scoped call carries the generation so a previous
      * Activity can never stop/pause/disturb a newer session.
      */
+    data class StartResult(val generation: Long, val message: String)
+
+    fun startSession(
+        surface: Surface,
+        romPath: String,
+        systemDir: String,
+        saveDir: String,
+        internalResolution: Int = 1,
+        coreOptions: String = ""
+    ): StartResult {
+        if (!runtimeLoaded) {
+            return StartResult(0L, "Runtime PSP indisponível neste pacote.")
+        }
+        if (!surface.isValid) {
+            return StartResult(0L, "A superfície gráfica do PSP não está válida.")
+        }
+        if (romPath.isBlank() || !File(romPath).isFile) {
+            return StartResult(0L, "Imagem PSP não encontrada para esta tentativa.")
+        }
+        if (systemDir.isBlank() || saveDir.isBlank()) {
+            return StartResult(0L, "Diretórios de sistema ou save do PSP inválidos.")
+        }
+        val generation = try {
+            nativeStart(
+                surface, romPath, systemDir, saveDir,
+                internalResolution.coerceIn(1, 2), coreOptions
+            )
+        } catch (error: Throwable) {
+            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+            return StartResult(0L, "Erro JNI ao iniciar o PPSSPP: $detail")
+        }
+        val nativeMessage = runCatching { nativeLastMessage() }.getOrDefault("").trim()
+        if (generation == 0L) {
+            val message = nativeMessage
+                .takeIf { it.isNotBlank() && it != "OmniCore PSP runtime parado" }
+                ?: "Falha ao iniciar o PPSSPP nesta tentativa."
+            return StartResult(0L, message)
+        }
+        return StartResult(generation, nativeMessage.ifBlank { "PPSSPP iniciado." })
+    }
+
     fun start(
         surface: Surface,
         romPath: String,
@@ -50,15 +91,9 @@ object PSPNativeBridge {
         saveDir: String,
         internalResolution: Int = 1,
         coreOptions: String = ""
-    ): Long {
-        if (!runtimeLoaded || !surface.isValid || !File(romPath).isFile) return 0L
-        return runCatching {
-            nativeStart(
-                surface, romPath, systemDir, saveDir,
-                internalResolution.coerceIn(1, 2), coreOptions
-            )
-        }.getOrDefault(0L)
-    }
+    ): Long = startSession(
+        surface, romPath, systemDir, saveDir, internalResolution, coreOptions
+    ).generation
 
     /**
      * Queues a new Android surface for the running session (returning

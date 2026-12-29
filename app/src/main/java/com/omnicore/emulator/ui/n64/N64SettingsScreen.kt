@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,6 +32,7 @@ import com.omnicore.emulator.model.ConsoleSystem
 import com.omnicore.emulator.ui.components.SectionNote
 import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
+import com.omnicore.emulator.ui.components.SystemSettingsTabs
 import com.omnicore.emulator.emulation.N64GamepadOverlayView
 import com.omnicore.emulator.ui.components.ToggleRow
 import com.omnicore.emulator.ui.components.TouchControlsPreview
@@ -43,6 +45,8 @@ fun N64SettingsScreen(onBack: () -> Unit) {
     val device = remember { N64PerformanceProfile.detect(context) }
     var config by remember { mutableStateOf(N64Settings.resolve(context)) }
     var input by remember { mutableStateOf(N64InputSettings.resolve(context)) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var previewRefresh by remember { mutableIntStateOf(0) }
 
     fun refreshCore() { config = N64Settings.resolve(context) }
     fun saveCore(next: N64Settings.Config) {
@@ -58,7 +62,8 @@ fun N64SettingsScreen(onBack: () -> Unit) {
     val touchEditor = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-                        input = N64InputSettings.resolve(context)
+        input = N64InputSettings.resolve(context)
+        previewRefresh++
     }
 
     SettingsPage(
@@ -67,7 +72,12 @@ fun N64SettingsScreen(onBack: () -> Unit) {
         accent = accent,
         badge = "N64",
         onBack = onBack,
+        tabs = SystemSettingsTabs,
+        selectedTab = selectedTab,
+        onTabSelected = { selectedTab = it },
     ) {
+        when (selectedTab) {
+            0 -> {
                 item {
                     SettingsSection("Extras · Aparelho", accent) {
                     Row(
@@ -98,19 +108,14 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                     }
                 }
                 item {
-                    SettingsSection("Sistema · CPU", accent) {
-                    Text("Dynarec é o caminho recomendado para gameplay. Cached Interpreter fica disponível para diagnóstico/compatibilidade.", style = MaterialTheme.typography.bodySmall)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(N64Settings.CpuMode.entries) { mode ->
-                            FilterChip(
-                                selected = config.cpuMode == mode,
-                                onClick = { saveCore(config.copy(cpuMode = mode)) },
-                                label = { Text(mode.label) }
-                            )
-                        }
-                    }
+                    SettingsSection("Extras", accent) {
+                    SectionNote(
+                        "Essas opções pertencem somente ao Nintendo 64. Nenhuma configuração do PlayStation é alterada aqui.",
+                    )
                     }
                 }
+            }
+            1 -> {
                 item {
                     SettingsSection("Gráficos · Resolução interna", accent) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -161,11 +166,43 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                     )
                     }
                 }
+            }
+            2 -> {
+                item {
+                    SettingsSection("Sistema · CPU", accent) {
+                    Text("Dynarec é o caminho recomendado para gameplay. Cached Interpreter fica disponível para diagnóstico/compatibilidade.", style = MaterialTheme.typography.bodySmall)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(N64Settings.CpuMode.entries) { mode ->
+                            FilterChip(
+                                selected = config.cpuMode == mode,
+                                onClick = { saveCore(config.copy(cpuMode = mode)) },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+                    }
+                }
+                item {
+                    SettingsSection("Extras · Controller Pak", accent) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(N64InputSettings.PakMode.entries) { mode ->
+                            FilterChip(
+                                selected = input.pakMode == mode,
+                                onClick = { saveInput(input.copy(pakMode = mode)) },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+                    }
+                }
+            }
+            else -> {
                 item {
                     SettingsSection("Controles touch", accent) {
                     TouchControlsPreview(
                         accent = accent,
                         refreshKey = input,
+                        refreshTrigger = previewRefresh,
                         factory = { ctx -> N64GamepadOverlayView(ctx, input) },
                         onEditFullscreen = {
                             touchEditor.launch(
@@ -244,6 +281,12 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                         checked = input.showDpad,
                         accent = accent
                     ) { saveInput(input.copy(showDpad = it)) }
+                    ToggleRow(
+                        title = "Resposta tátil",
+                        subtitle = "Vibração curta ao tocar nos controles virtuais.",
+                        checked = input.haptics,
+                        accent = accent
+                    ) { saveInput(input.copy(haptics = it)) }
                     }
                 }
                 item {
@@ -278,31 +321,7 @@ fun N64SettingsScreen(onBack: () -> Unit) {
                     }
                     }
                 }
-                item {
-                    SettingsSection("Extras · Controller Pak", accent) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(N64InputSettings.PakMode.entries) { mode ->
-                            FilterChip(
-                                selected = input.pakMode == mode,
-                                onClick = { saveInput(input.copy(pakMode = mode)) },
-                                label = { Text(mode.label) }
-                            )
-                        }
-                    }
-                    ToggleRow(
-                        title = "Resposta tátil",
-                        subtitle = "Vibração curta ao tocar nos controles virtuais.",
-                        checked = input.haptics,
-                        accent = accent
-                    ) { saveInput(input.copy(haptics = it)) }
-                    }
-                }
-                item {
-                    SettingsSection("Extras", accent) {
-                    SectionNote(
-                        "Essas opções pertencem somente ao Nintendo 64. Nenhuma configuração do PlayStation é alterada aqui.",
-                    )
-                    }
-                }
+            }
+        }
     }
 }

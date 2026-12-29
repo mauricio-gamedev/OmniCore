@@ -27,6 +27,7 @@ import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.SectionNote
 import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
+import com.omnicore.emulator.ui.components.SystemSettingsTabs
 import com.omnicore.emulator.emulation.PSPGamepadOverlayView
 import com.omnicore.emulator.ui.components.ToggleRow
 import com.omnicore.emulator.ui.components.TouchControlsPreview
@@ -53,6 +54,8 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
     var vibration by remember { mutableIntStateOf(PSPSettings.vibrationIntensity(context)) }
     var smartOpacity by remember { mutableStateOf(PSPSettings.smartOpacity(context)) }
     var floating by remember { mutableStateOf(PSPSettings.analogFloating(context)) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var previewRefresh by remember { mutableIntStateOf(0) }
 
     fun saveCustom(next: PSPSettings.Config) {
         PSPSettings.saveCustomConfig(context, next)
@@ -63,8 +66,9 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
     val touchEditor = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-                        opacity = PSPSettings.controlOpacity(context)
-                        size = PSPSettings.controlSize(context)
+        opacity = PSPSettings.controlOpacity(context)
+        size = PSPSettings.controlSize(context)
+        previewRefresh++
     }
 
     SettingsPage(
@@ -73,7 +77,12 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
         accent = accent,
         badge = "PSP",
         onBack = onBack,
+        tabs = SystemSettingsTabs,
+        selectedTab = selectedTab,
+        onTabSelected = { selectedTab = it },
     ) {
+        when (selectedTab) {
+            0 -> {
                 item {
                     SectionNote("As mudanças salvam na hora e valem na próxima abertura do jogo.")
                 }
@@ -102,7 +111,9 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                     )
                     }
                 }
+            }
 
+            1 -> {
                 item {
                     SettingsSection("Gráficos", accent) {
                     ChoiceRow(
@@ -165,7 +176,9 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                     ) { saveCustom(config.copy(skipGpuReadbacks = it)) }
                     }
                 }
+            }
 
+            2 -> {
                 item {
                     SettingsSection("Sistema e desempenho", accent) {
                     ChoiceRow(
@@ -217,12 +230,15 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                     }
                     }
                 }
+            }
 
+            else -> {
                 item {
                     SettingsSection("Controles touch", accent) {
                     TouchControlsPreview(
                         accent = accent,
                         refreshKey = floating,
+                        refreshTrigger = previewRefresh,
                         factory = { ctx -> PSPGamepadOverlayView(ctx, previewMode = true) },
                         update = { view ->
                             (view as PSPGamepadOverlayView)
@@ -280,5 +296,7 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                     )
                     }
                 }
+            }
+        }
     }
 }

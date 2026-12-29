@@ -104,6 +104,7 @@ fun PSPCheatsScreen(game: GameEntry, onBack: () -> Unit) {
         if (uri == null || id == null) return@rememberLauncherForActivityResult
         scope.launch {
             message = "Importando cheat.db…"
+            val currentTitle = gameTitle
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -124,17 +125,23 @@ fun PSPCheatsScreen(game: GameEntry, onBack: () -> Unit) {
                         null to "Nenhum cheat para $id nesse arquivo " +
                             "(${result.sectionsSeen} jogos no banco). Confira a região do jogo."
                     } else {
-                        val existing = PSPCheats.load(cheatsDir(), id)
-                        val merged = PSPCheats.merge(existing, result.cheats)
-                        val title = result.gameTitle.ifBlank { gameTitle }
-                        PSPCheats.save(cheatsDir(), id, title, merged)
-                        (title to merged) to buildString {
-                            append("${result.cheats.size} cheats importados para $id")
-                            if (result.malformedLines > 0) {
-                                append(" (${result.malformedLines} linhas inválidas ignoradas)")
+                        withContext(persistDispatcher) {
+                            val existing = PSPCheats.load(cheatsDir(), id)
+                            val merged = PSPCheats.merge(existing, result.cheats)
+                            val title = result.gameTitle.ifBlank { currentTitle }
+                            val saved = PSPCheats.save(cheatsDir(), id, title, merged)
+                            if (!saved) {
+                                null to "Não consegui salvar os cheats importados para $id. Tente de novo."
+                            } else {
+                                (title to merged) to buildString {
+                                    append("${result.cheats.size} cheats importados para $id")
+                                    if (result.malformedLines > 0) {
+                                        append(" (${result.malformedLines} linhas inválidas ignoradas)")
+                                    }
+                                    if (result.truncated) append(" — lista truncada no limite de segurança")
+                                    append(". Ligue os que quiser; valem na próxima abertura do jogo.")
+                                }
                             }
-                            if (result.truncated) append(" — lista truncada no limite de segurança")
-                            append(". Ligue os que quiser; valem na próxima abertura do jogo.")
                         }
                     }
                 }
