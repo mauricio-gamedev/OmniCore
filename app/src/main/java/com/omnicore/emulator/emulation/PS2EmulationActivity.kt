@@ -1,9 +1,11 @@
 package com.omnicore.emulator.emulation
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -39,7 +41,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var root: FrameLayout
     private lateinit var surfaceView: SurfaceView
     private lateinit var controls: PS2GamepadOverlayView
-    private lateinit var statusView: TextView
+    private lateinit var fpsView: TextView
     private lateinit var classicBoot: PS2ClassicBootView
     private lateinit var backend: PlayPS2Backend
     private lateinit var currentGame: GameEntry
@@ -51,23 +53,23 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var destroyed = false
     @Volatile private var booting = false
     @Volatile private var started = false
+    @Volatile private var surfaceValid = false
+    @Volatile private var bootedWhileDetached = false
+    @Volatile private var perfActive = false
+    private val perfLock = Any()
+    private var errorDialog: AlertDialog? = null
 
     private var classicReady = false
     private var controlsVisible = true
     private var manualPaused = false
-    private var perfHudVisible = false
+    private var showFps = false
     private var bootThread: Thread? = null
     private lateinit var perfThread: HandlerThread
     private lateinit var perfHandler: Handler
 
-    /**
-     * Sampling stays off the UI thread. Alpha 6 #19 keeps the runtime knobs
-     * next-boot-only while optionally surfacing PCSX2's native EE/VU/GS/GPU
-     * measurements in the in-game HUD.
-     */
     private val perfSampler = object : Runnable {
         override fun run() {
-            if (destroyed || !started) return
+            if (destroyed || !started || !perfActive) return
             val telemetry = backend.telemetry()
             PS2GameTuning.observe(
                 context = this@PS2EmulationActivity,
@@ -78,15 +80,19 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                 frameLimitRequested = ps2Config.frameLimit,
                 caps = capabilities
             )
-            if (perfHudVisible && !destroyed) {
+            if (showFps && !destroyed && perfActive) {
                 runOnUiThread {
-                    if (!destroyed && started && perfHudVisible) {
-                        statusView.text = formatPerformanceHud(telemetry)
-                        statusView.visibility = View.VISIBLE
+                    if (!destroyed && started && showFps) {
+                        fpsView.text = formatFpsOnly(telemetry.measuredFps)
+                        fpsView.visibility = View.VISIBLE
                     }
                 }
             }
-            if (!destroyed && started) perfHandler.postDelayed(this, PERF_SAMPLE_MS)
+            synchronized(perfLock) {
+                if (!destroyed && started && perfActive && ::perfThread.isInitialized && perfThread.isAlive) {
+                    perfHandler.postDelayed(this, PERF_SAMPLE_MS)
+                }
+            }
         }
     }
 
@@ -108,6 +114,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         }
         ps2Config = PS2Settings.resolve(this)
         inputConfig = PS2InputSettings.resolve(this)
+        showFps = getSharedPreferences(FPS_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SHOW_FPS, false)
         backend = PlayPS2Backend(this)
         capabilities = backend.probe()
         launchPlan = PS2SmartPerf.initial(this, capabilities, ps2Config)
@@ -123,28 +130,23 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         if (!capabilities.available) {
             classicReady = true
             classicBoot.visibility = View.GONE
-            statusView.visibility = View.VISIBLE
-            statusView.text = "PS2 BACKEND INDISPONÍVEL\n${capabilities.notes}"
+            showFatalDialog("Backend PS2 indisponível", capabilities.notes.ifBlank { "Verifique a instalação do core PS2." })
             return
         }
 
         if (ps2Config.bootStyle == PS2Settings.BootStyle.CLASSIC) {
             controls.visibility = View.GONE
-            statusView.visibility = View.GONE
             classicBoot.start {
                 if (destroyed) return@start
                 classicReady = true
                 classicBoot.visibility = View.GONE
                 controls.visibility = if (controlsVisible) View.VISIBLE else View.GONE
-                statusView.visibility = View.VISIBLE
-                statusView.text = "PS2 • preparando ${currentGame.title}…"
                 attemptBoot()
             }
         } else {
             classicReady = true
             classicBoot.visibility = View.GONE
             controls.visibility = View.VISIBLE
-            statusView.visibility = View.VISIBLE
             attemptBoot()
         }
     }
@@ -178,22 +180,25 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             )
         )
 
-        statusView = TextView(this).apply {
+        fpsView = TextView(this).apply {
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.argb(205, 10, 12, 24))
-            textSize = 12f
-            gravity = Gravity.CENTER
-            maxLines = 6
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            text = "PS2 • preparando ${currentGame.title}…"
+            setBackgroundColor(Color.argb(140, 0, 0, 0))
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            text = "-- FPS"
+            visibility = if (showFps) View.VISIBLE else View.GONE
         }
         root.addView(
-            statusView,
+            fpsView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply { topMargin = dp(10) }
+                Gravity.TOP or Gravity.START
+            ).apply {
+                topMargin = dp(8)
+                leftMargin = dp(8)
+            }
         )
 
         val menuButton = TextView(this).apply {
@@ -223,19 +228,31 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
+        surfaceValid = holder.surface.isValid
         configureDisplayPacing(holder.surface)
         backend.attachSurface(holder.surface)
+        if (bootedWhileDetached && !started && surfaceValid && !destroyed) {
+            bootedWhileDetached = false
+            started = true
+            if (!manualPaused && !controls.isEditMode()) {
+                backend.resume()
+                startPerfSampler()
+            }
+            return
+        }
         attemptBoot()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        surfaceValid = holder.surface.isValid
         configureDisplayPacing(holder.surface)
         backend.attachSurface(holder.surface)
         attemptBoot()
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        if (::perfHandler.isInitialized) perfHandler.removeCallbacks(perfSampler)
+        surfaceValid = false
+        stopPerfSampler()
         controls.releaseAll()
         backend.releaseAllInput()
         if (started) backend.pause()
@@ -243,14 +260,13 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun attemptBoot() {
-        if (!classicReady || destroyed || started || booting) return
+        if (!classicReady || destroyed || started || booting || bootedWhileDetached) return
         val surface = surfaceView.holder.surface
-        if (!surface.isValid) return
+        if (!surface.isValid || !surfaceValid) return
 
         capabilities = backend.probe()
         if (!capabilities.available) {
-            statusView.visibility = View.VISIBLE
-            statusView.text = "PS2 BACKEND INDISPONÍVEL\n${capabilities.notes}"
+            showFatalDialog("Backend PS2 indisponível", capabilities.notes.ifBlank { "Verifique a instalação do core PS2." })
             return
         }
 
@@ -263,17 +279,6 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             capabilities
         )
         booting = true
-        statusView.visibility = View.VISIBLE
-        statusView.text = buildString {
-            append("PS2 • PCSX2 ")
-            append(capabilities.backendVersion)
-            append(" • ")
-            append(launchPlan.renderer)
-            append(" • ")
-            append(launchPlan.internalResolutionFactor)
-            append("×")
-            if (launchPlan.widescreen) append(" • 16:9")
-        }
 
         bootThread = Thread({
             val result = backend.boot(
@@ -284,28 +289,27 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                 )
             )
             runOnUiThread {
-                if (destroyed) return@runOnUiThread
+                if (destroyed) {
+                    booting = false
+                    return@runOnUiThread
+                }
                 booting = false
                 when (result) {
                     is PS2Backend.BootResult.Started -> {
-                        started = true
-                        statusView.text = buildString {
-                            append("PS2 BOOT OK • ${result.renderer} • ${launchPlan.internalResolutionFactor}×")
-                            if (launchPlan.widescreen) append(" • 16:9")
+                        if (!surfaceValid || !surfaceView.holder.surface.isValid) {
+                            bootedWhileDetached = true
+                            backend.pause()
+                            backend.attachSurface(null)
+                            return@runOnUiThread
                         }
-                        perfHandler.removeCallbacks(perfSampler)
-                        perfHandler.postDelayed(perfSampler, PERF_SAMPLE_MS)
-                        statusView.postDelayed({
-                            if (!destroyed && started && !perfHudVisible) statusView.visibility = View.GONE
-                        }, 1700L)
+                        started = true
+                        startPerfSampler()
                     }
                     is PS2Backend.BootResult.Rejected -> {
-                        statusView.visibility = View.VISIBLE
-                        statusView.text = "PS2 BOOT REJEITADO\n${result.reason}"
+                        showFatalDialog("Boot PS2 rejeitado", result.reason)
                     }
                     is PS2Backend.BootResult.Failed -> {
-                        statusView.visibility = View.VISIBLE
-                        statusView.text = "PS2 BOOT FALHOU\n${result.reason}"
+                        showFatalDialog("Falha ao iniciar PS2", result.reason)
                     }
                 }
             }
@@ -337,9 +341,8 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             }
             menu.add(0, MENU_CONTROLS, 40, if (controlsVisible) "Ocultar controles" else "Mostrar controles")
             menu.add(0, MENU_PERF, 50, "Desempenho agora")
-            menu.add(0, MENU_STATUS, 51, "Mostrar status")
             menu.add(0, MENU_RESET_TUNING, 52, "Resetar medição desta sessão")
-            menu.add(0, MENU_HUD, 53, if (perfHudVisible) "Ocultar telemetria PS2" else "Mostrar telemetria PS2")
+            menu.add(0, MENU_HUD, 53, if (showFps) "Ocultar FPS" else "Mostrar FPS")
             menu.add(0, MENU_EXIT, 99, "Sair do jogo")
 
             setOnMenuItemClickListener { item ->
@@ -406,26 +409,23 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                         showPerformanceStatus()
                         true
                     }
-                    item.itemId == MENU_STATUS -> {
-                        val tuning = PS2GameTuning.read(this@PS2EmulationActivity, gameIdentity())
-                        statusView.text = "PS2 • ${launchPlan.mode} • ${launchPlan.renderer} • ${launchPlan.internalResolutionFactor}×\n${launchPlan.reason}\n${tuning.note}"
-                        statusView.visibility = View.VISIBLE
-                        true
-                    }
                     item.itemId == MENU_RESET_TUNING -> {
                         PS2GameTuning.clear(this@PS2EmulationActivity, gameIdentity())
                         Toast.makeText(this@PS2EmulationActivity, "Medição desta sessão resetada.", Toast.LENGTH_SHORT).show()
                         true
                     }
                     item.itemId == MENU_HUD -> {
-                        perfHudVisible = !perfHudVisible
-                        if (perfHudVisible && started) {
-                            statusView.text = formatPerformanceHud(backend.telemetry())
-                            statusView.visibility = View.VISIBLE
-                            perfHandler.removeCallbacks(perfSampler)
-                            perfHandler.post(perfSampler)
-                        } else if (started) {
-                            statusView.visibility = View.GONE
+                        showFps = !showFps
+                        getSharedPreferences(FPS_PREFS, Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean(KEY_SHOW_FPS, showFps)
+                            .apply()
+                        if (showFps) {
+                            fpsView.text = if (started) formatFpsOnly(backend.telemetry().measuredFps) else "-- FPS"
+                            fpsView.visibility = View.VISIBLE
+                            if (started) startPerfSampler(immediate = true)
+                        } else {
+                            fpsView.visibility = View.GONE
                         }
                         true
                     }
@@ -457,13 +457,36 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         ).show()
     }
 
-    private fun formatPerformanceHud(t: PS2Backend.Telemetry): String = buildString {
-        append("PS2 PERF • ${t.bottleneck} • VIS ${t.visibilityPressure}\n")
-        append("FPS ${fmt(t.measuredFps)} • INT ${fmt(t.internalFps)} • SPD ${fmt(t.emulationSpeedPercent)}%\n")
-        append("EE ${fmt(t.eeUsagePercent)}%/${fmt(t.eeMs)}ms • VU ${fmt(t.vuUsagePercent)}%/${fmt(t.vuMs)}ms\n")
-        append("GS ${fmt(t.gsUsagePercent)}%/${fmt(t.gsMs)}ms • GSB ${fmt(t.gsBackUsagePercent)}%/${fmt(t.gsBackMs)}ms\n")
-        append("GPU ${fmt(t.gpuUsagePercent)}%/${fmt(t.presentMs)}ms • frame ${fmt(t.frameAverageMs)}/${fmt(t.frameMaximumMs)}ms\n")
-        append("peak ${fmt(t.peakFrameMs)}ms • spikes ${t.spikeCount} • T${t.thermalStatus}")
+    private fun formatFpsOnly(fps: Float): String =
+        if (fps >= 0f && fps.isFinite()) "${fmt(fps)} FPS" else "-- FPS"
+
+    private fun showFatalDialog(title: String, message: String) {
+        if (destroyed || isFinishing) return
+        errorDialog?.dismiss()
+        errorDialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("Fechar", null)
+            .show()
+    }
+
+    private fun startPerfSampler(immediate: Boolean = false) {
+        synchronized(perfLock) {
+            if (destroyed || !started || !::perfHandler.isInitialized || !::perfThread.isInitialized || !perfThread.isAlive) {
+                return
+            }
+            perfActive = true
+            perfHandler.removeCallbacks(perfSampler)
+            if (immediate) perfHandler.post(perfSampler)
+            else perfHandler.postDelayed(perfSampler, PERF_SAMPLE_MS)
+        }
+    }
+
+    private fun stopPerfSampler() {
+        synchronized(perfLock) {
+            perfActive = false
+            if (::perfHandler.isInitialized) perfHandler.removeCallbacks(perfSampler)
+        }
     }
 
     private fun fmt(value: Float): String =
@@ -560,7 +583,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
 
     override fun onPause() {
-        if (::perfHandler.isInitialized) perfHandler.removeCallbacks(perfSampler)
+        stopPerfSampler()
         if (::controls.isInitialized) controls.releaseAll()
         if (::backend.isInitialized) {
             backend.releaseAllInput()
@@ -573,19 +596,21 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         super.onResume()
         enterImmersiveMode()
         if (::backend.isInitialized) {
-            if (started && !manualPaused && !controls.isEditMode()) {
+            if (started && surfaceValid && !manualPaused && !controls.isEditMode()) {
                 backend.resume()
-                if (::perfHandler.isInitialized) {
-                    perfHandler.removeCallbacks(perfSampler)
-                    perfHandler.postDelayed(perfSampler, PERF_SAMPLE_MS)
-                }
+                startPerfSampler()
             } else if (::surfaceView.isInitialized) attemptBoot()
         }
     }
 
     override fun onDestroy() {
         destroyed = true
-        if (::perfHandler.isInitialized) perfHandler.removeCallbacksAndMessages(null)
+        errorDialog?.dismiss()
+        errorDialog = null
+        stopPerfSampler()
+        synchronized(perfLock) {
+            if (::perfHandler.isInitialized) perfHandler.removeCallbacksAndMessages(null)
+        }
         if (::classicBoot.isInitialized) classicBoot.cancel()
         if (::controls.isInitialized) controls.releaseAll()
         if (::backend.isInitialized) backend.stop()
@@ -650,6 +675,8 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         private const val EXTRA_GAME_URI = "ps2_game_uri"
         private const val EXTRA_FILE_NAME = "ps2_file_name"
         private const val EXTRA_SIZE_BYTES = "ps2_size_bytes"
+        private const val FPS_PREFS = "ps2_hud_prefs"
+        private const val KEY_SHOW_FPS = "show_fps"
 
         private const val PERF_SAMPLE_MS = 1200L
 
@@ -663,7 +690,6 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         private const val MENU_EDIT_RESET = 304
         private const val MENU_CONTROLS = 400
         private const val MENU_PERF = 500
-        private const val MENU_STATUS = 501
         private const val MENU_RESET_TUNING = 502
         private const val MENU_HUD = 503
         private const val MENU_EXIT = 999

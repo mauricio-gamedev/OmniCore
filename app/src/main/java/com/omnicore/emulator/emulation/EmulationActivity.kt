@@ -2,10 +2,12 @@ package com.omnicore.emulator.emulation
 
 import android.annotation.TargetApi
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -49,7 +51,9 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: SurfaceView
     private lateinit var controls: GamepadOverlayView
     private lateinit var statusView: TextView
+    private lateinit var fpsView: TextView
     private lateinit var presetView: TextView
+    private var errorDialog: AlertDialog? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var sessionDescriptors: List<ParcelFileDescriptor> = emptyList()
@@ -65,7 +69,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var performanceConfig: PerformanceManager.RuntimeConfig
     private lateinit var ps1Config: Ps1Settings.Config
     private var thermalMonitor: ThermalMonitor? = null
-    private var successfulPolls = 0
     private var lastRuntimeMessage = ""
     private var biosLabel = "HLE"
 
@@ -89,23 +92,20 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private val statusPoll = object : Runnable {
         override fun run() {
             if (started) {
+                val showFps = InputSettings.resolveForGame(this@EmulationActivity, gameKey).showPerformanceHud
                 val text = NativeBridge.lastMessage()
+                fpsView.visibility = if (showFps) View.VISIBLE else View.GONE
+                if (showFps) {
+                    fpsView.text = extractFpsLabel(text)
+                }
                 if (text.isNotBlank()) {
                     if (text != lastRuntimeMessage) {
                         lastRuntimeMessage = text
-                        statusView.text = text
-                        statusView.visibility = View.VISIBLE
-                        successfulPolls = 0
-                    }
-                    if (text.startsWith("BOOT 6/6") || text.startsWith("RUN OK")) {
-                        successfulPolls++
-                        if (successfulPolls >= 7) statusView.visibility = View.GONE
-                    } else if (text.startsWith("BOOT E") || text.startsWith("RUNTIME E")) {
-                        statusView.visibility = View.VISIBLE
-                        statusView.setBackgroundColor(Color.argb(225, 90, 15, 28))
-                    } else if (text.startsWith("RUNTIME W")) {
-                        statusView.visibility = View.VISIBLE
-                        statusView.setBackgroundColor(Color.argb(220, 88, 58, 8))
+                        if (text.startsWith("BOOT E") || text.startsWith("RUNTIME E")) {
+                            showFatalDialog("Erro PS1", text)
+                        } else if (text.startsWith("RUNTIME W")) {
+                            Toast.makeText(this@EmulationActivity, text, Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
             }
@@ -168,19 +168,40 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         ))
 
         statusView = TextView(this).apply {
-            text = "Preparando $gameTitle…"
+            text = ""
             setTextColor(Color.WHITE)
             textSize = 12f
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(8), dp(14), dp(8))
             setBackgroundColor(Color.argb(190, 14, 15, 28))
             maxLines = 3
+            visibility = View.GONE
         }
         root.addView(statusView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.CENTER_HORIZONTAL
         ).apply { topMargin = dp(10) })
+
+        fpsView = TextView(this).apply {
+            tag = "omnicore_fps"
+            text = "-- FPS"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setBackgroundColor(Color.argb(140, 0, 0, 0))
+            visibility = if (InputSettings.resolveForGame(this@EmulationActivity, gameKey).showPerformanceHud) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+        }
+        root.addView(fpsView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.START
+        ).apply { topMargin = dp(8); leftMargin = dp(8) })
 
         presetView = TextView(this).apply {
             val inputMode = InputSettings.resolveForGame(this@EmulationActivity, gameKey).analogMode.label
@@ -207,9 +228,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         })
 
         val diag = actionButton("STATUS") {
-            statusView.text = NativeBridge.lastMessage()
-            statusView.visibility = View.VISIBLE
-            successfulPolls = 0
+            Toast.makeText(this, NativeBridge.lastMessage().ifBlank { "PS1 ativo" }, Toast.LENGTH_LONG).show()
         }
         root.addView(diag, FrameLayout.LayoutParams(dp(88), dp(38), Gravity.TOP or Gravity.RIGHT).apply {
             rightMargin = dp(98); topMargin = dp(10)
@@ -240,10 +259,22 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun showTransientStatus(text: String) {
-        statusView.text = text
-        statusView.visibility = View.VISIBLE
-        statusView.setBackgroundColor(Color.argb(190, 14, 15, 28))
-        successfulPolls = 0
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showFatalDialog(title: String, message: String) {
+        if (destroyed || isFinishing) return
+        errorDialog?.dismiss()
+        errorDialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("Fechar", null)
+            .show()
+    }
+
+    private fun extractFpsLabel(message: String): String {
+        val match = FPS_REGEX.find(message) ?: return "-- FPS"
+        return "${match.groupValues[1].replace(',', '.')} FPS"
     }
 
     private fun actionButton(label: String, action: () -> Unit): Button = Button(this).apply {
@@ -271,12 +302,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun prepareGameAsync(uri: Uri, extension: String, folderUri: Uri?, companionUris: List<Uri>) {
-        statusView.text = when (extension) {
-            "cue" -> "PREP 1/3 • lendo CUE e faixas…"
-            "ccd" -> "PREP 1/3 • lendo CCD e imagem…"
-            "m3u" -> "PREP 1/3 • lendo playlist multi-disc…"
-            else -> "PREP 1/3 • abrindo $gameTitle…"
-        }
         preparationThread = Thread({
             val result = prepareSessionPath(uri, extension, folderUri, companionUris)
             handler.post {
@@ -290,12 +315,9 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                     sessionDir = prepared.sessionDir
                     sessionPersistent = prepared.persistent
                     gamePath = prepared.path
-                    statusView.text = "PREP 3/3 • conteúdo pronto, iniciando core…"
                     if (surfaceView.holder.surface.isValid) tryStart(surfaceView.holder.surface)
                 }.onFailure { error ->
-                    statusView.text = "PREP E01 • ${error.message ?: "não consegui preparar o jogo"}"
-                    statusView.setBackgroundColor(Color.argb(225, 90, 15, 28))
-                    Toast.makeText(this, statusView.text, Toast.LENGTH_LONG).show()
+                    showFatalDialog("Falha ao preparar jogo (PS1)", error.message ?: "não consegui preparar o jogo")
                 }
             }
         }, "OmniCore-ContentPrep").apply {
@@ -680,8 +702,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         )
         started = ok
         if (!ok) {
-            statusView.text = "BOOT E00 • o runtime nativo recusou iniciar a sessão"
-            statusView.setBackgroundColor(Color.argb(225, 90, 15, 28))
+            showFatalDialog("Falha ao iniciar PS1", "O runtime nativo recusou iniciar a sessão.")
         }
     }
 
@@ -703,6 +724,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         destroyed = true
+        errorDialog?.dismiss()
+        errorDialog = null
         preparationThread?.interrupt()
         preparationThread = null
         handler.removeCallbacks(statusPoll)
@@ -911,6 +934,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private val FPS_REGEX = Regex("""([0-9]+(?:[.,][0-9]+)?)\s*FPS""", RegexOption.IGNORE_CASE)
         private const val COPY_BUFFER_BYTES = 2 * 1024 * 1024
         private const val PHYSICAL_TANK_FRAME_MS = 16L
         private const val PHYSICAL_TANK_DEADZONE = 0.18f

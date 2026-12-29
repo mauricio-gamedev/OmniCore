@@ -43,10 +43,10 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var root: FrameLayout
     private lateinit var surfaceView: SurfaceView
     private lateinit var controls: PSPGamepadOverlayView
-    private lateinit var statusView: TextView
     private lateinit var perfView: TextView
     private lateinit var gfxConfig: PSPSettings.Config
     private var perfVisible = false
+    private var errorDialog: AlertDialog? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { task ->
@@ -72,7 +72,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var manualPaused = false
     @Volatile private var controlsVisible = true
     @Volatile private var surfaceGeneration = 0
-    private var statusVisible = true
+    @Volatile private var attachedSurfaceGeneration = -1
     private var lastNativeMessage = ""
     private var storagePaths: PSPStorage.Paths? = null
     @Volatile private var discId: String? = null
@@ -80,12 +80,6 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var preparationFinished = false
     @Volatile private var attachFailed = false
     private var cheatReapplyRunnable: Runnable? = null
-    private val hideStatusRunnable = Runnable {
-        if (!destroyed) {
-            statusVisible = false
-            statusView.visibility = View.GONE
-        }
-    }
 
     private val statusPoll = object : Runnable {
         override fun run() {
@@ -94,41 +88,36 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 val message = PSPNativeBridge.lastMessage()
                 if (message.isNotBlank() && message != lastNativeMessage) {
                     lastNativeMessage = message
-                    // Attach failure must be visible and retryable, not
-                    // a silent black screen (Alpha 8).
-                    attachFailed = isAttachErrorMessage(message)
-                    statusView.text = message
-                    val error = isErrorMessage(message)
-                    statusView.setBackgroundColor(
-                        if (error) Color.argb(225, 104, 20, 30)
-                        else Color.argb(165, 12, 16, 29)
-                    )
-                    statusVisible = true
-                    statusView.visibility = View.VISIBLE
-                    if (error) {
-                        cancelStatusAutoHide()
-                    } else {
-                        scheduleStatusAutoHide()
+                    if (isAttachErrorMessage(message)) {
+                        attachFailed = true
+                        attachedSurfaceGeneration = -1
+                        showFatalDialog(
+                            title = "Erro na superfície gráfica (PSP)",
+                            message = message,
+                            retryAction = { retryAttachSurface() }
+                        )
+                    } else if (isErrorMessage(message)) {
+                        Toast.makeText(this@PSPEmulationActivity, message, Toast.LENGTH_LONG).show()
                     }
                 }
                 if (perfVisible) {
                     val stats = PSPNativeBridge.perfStats()
-                    if (stats.isNotBlank()) perfView.text = stats
+                    perfView.text = formatFpsOnly(stats)
                 }
                 if (!PSPNativeBridge.isRunning()) {
-                    // Core ended on its own: surface it as a retryable
-                    // failure instead of a silent black screen.
                     started = false
                     startFailed = true
                     attachFailed = false
+                    attachedSurfaceGeneration = -1
                     lastNativeMessage = ""
-                    cancelStatusAutoHide()
-                    statusView.text = PSPNativeBridge.lastMessage()
-                        .ifBlank { "Runtime PSP encerrado." } +
-                        "\nToque aqui para tentar de novo."
-                    statusView.setBackgroundColor(Color.argb(225, 104, 20, 30))
-                    statusView.visibility = View.VISIBLE
-                    statusVisible = true
+                    showFatalDialog(
+                        title = "Runtime PSP encerrado",
+                        message = PSPNativeBridge.lastMessage().ifBlank { "O emulador PSP parou inesperadamente." },
+                        retryAction = {
+                            startFailed = false
+                            attemptStart()
+                        }
+                    )
                 }
             }
             if (!destroyed && activityResumed) {
@@ -193,76 +182,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             )
         )
 
-        statusView = TextView(this).apply {
-            text = "PSP • preparando ${currentGame.title}…"
-            setTextColor(Color.WHITE)
-            textSize = 11f
-            gravity = Gravity.CENTER
-            maxLines = 4
-            setPadding(dp(12), dp(7), dp(12), dp(7))
-            setBackgroundColor(Color.argb(185, 12, 16, 29))
-        }
-        statusView.setOnClickListener {
-            when {
-                preparationFailed && !destroyed -> {
-                    preparationFailed = false
-                    lastNativeMessage = ""
-                    cancelStatusAutoHide()
-                    prepareGameAsync(currentGame)
-                }
-                startFailed && !destroyed -> {
-                    startFailed = false
-                    attachFailed = false
-                    lastNativeMessage = ""
-                    cancelStatusAutoHide()
-                    attemptStart()
-                }
-                attachFailed && started && !destroyed -> {
-                    attachFailed = false
-                    lastNativeMessage = ""
-                    cancelStatusAutoHide()
-                    if (surfaceReady && ::surfaceView.isInitialized) {
-                        val queued = PSPNativeBridge.attachSurface(
-                            surfaceView.holder.surface, sessionGeneration
-                        )
-                        if (queued) {
-                            statusView.text = "PSP • retomando superfície gráfica…"
-                            statusView.setBackgroundColor(Color.argb(165, 12, 16, 29))
-                            statusVisible = true
-                            statusView.visibility = View.VISIBLE
-                            scheduleStatusAutoHide()
-                            setPausedNative(
-                                manualPaused ||
-                                    (::controls.isInitialized && controls.isEditMode())
-                            )
-                        } else {
-                            attachFailed = true
-                            statusView.text = "PSP • falha ao retomar a superfície gráfica.\nToque aqui para tentar de novo."
-                            statusView.setBackgroundColor(Color.argb(225, 104, 20, 30))
-                            statusVisible = true
-                            statusView.visibility = View.VISIBLE
-                        }
-                    } else {
-                        attachFailed = true
-                        statusView.text = "PSP • superfície gráfica ainda indisponível.\nToque aqui para tentar de novo."
-                        statusView.setBackgroundColor(Color.argb(225, 104, 20, 30))
-                        statusVisible = true
-                        statusView.visibility = View.VISIBLE
-                    }
-                }
-            }
-        }
-        root.addView(
-            statusView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply { topMargin = dp(8) }
-        )
-
         perfView = TextView(this).apply {
-            text = "medindo…"
+            text = "-- FPS"
             setTextColor(Color.WHITE)
             textSize = 11f
             typeface = android.graphics.Typeface.MONOSPACE
@@ -322,7 +243,6 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun prepareGameAsync(game: GameEntry) {
-        statusView.text = "PSP • preparando ROM e assets…"
         worker.execute {
             val result = runCatching {
                 val paths = PSPStorage.prepare(this)
@@ -337,15 +257,17 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     storagePaths = paths
                     preparedRom = rom
                     preparationFinished = true
-                    statusView.text = "PSP • aguardando superfície gráfica…"
                     attemptStart()
                 }.onFailure { error ->
                     preparationFailed = true
-                    cancelStatusAutoHide()
-                    statusView.text = "PSP • falha na preparação\n${error.message ?: error.javaClass.simpleName}\nToque aqui para tentar de novo."
-                    statusView.setBackgroundColor(Color.argb(225, 104, 20, 30))
-                    statusVisible = true
-                    statusView.visibility = View.VISIBLE
+                    showFatalDialog(
+                        title = "Falha na preparação (PSP)",
+                        message = error.message ?: error.javaClass.simpleName,
+                        retryAction = {
+                            preparationFailed = false
+                            prepareGameAsync(currentGame)
+                        }
+                    )
                 }
             }
         }
@@ -353,6 +275,41 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
 
     private fun setPausedNative(paused: Boolean) {
         PSPNativeBridge.setPaused(paused, sessionGeneration)
+    }
+
+    private fun attachSurfaceIfNeeded(surface: android.view.Surface, force: Boolean = false): Boolean {
+        if (!started || sessionGeneration == 0L || !surface.isValid) return false
+        val currentGen = surfaceGeneration
+        if (!force && attachedSurfaceGeneration == currentGen) return true
+        val queued = PSPNativeBridge.attachSurface(surface, sessionGeneration)
+        if (queued) {
+            attachedSurfaceGeneration = currentGen
+            attachFailed = false
+        } else {
+            attachedSurfaceGeneration = -1
+            attachFailed = true
+            showFatalDialog(
+                title = "Erro na superfície gráfica (PSP)",
+                message = "Não foi possível retomar a superfície gráfica.",
+                retryAction = { retryAttachSurface() }
+            )
+        }
+        return queued
+    }
+
+    private fun retryAttachSurface() {
+        if (destroyed || !started) return
+        attachFailed = false
+        lastNativeMessage = ""
+        if (surfaceReady && ::surfaceView.isInitialized && surfaceView.holder.surface.isValid) {
+            if (attachSurfaceIfNeeded(surfaceView.holder.surface, force = true)) {
+                setPausedNative(
+                    manualPaused || (::controls.isInitialized && controls.isEditMode())
+                )
+            }
+        } else {
+            Toast.makeText(this, "Superfície gráfica ainda indisponível.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun attemptStart() {
@@ -367,11 +324,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         startupInProgress = true
         attachFailed = false
         lastNativeMessage = ""
-        cancelStatusAutoHide()
-        statusVisible = true
-        statusView.visibility = View.VISIBLE
-        statusView.text = "PSP • ${gfxConfig.preset.label} • ${smartProfile.label} (${smartProfile.internalResolution}×) • iniciando…"
-        statusView.setBackgroundColor(Color.argb(185, 12, 16, 29))
+        val startSurfaceGen = surfaceGeneration
         worker.execute {
             var generation = 0L
             var startMessage = ""
@@ -419,7 +372,13 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 // Surface may have been destroyed while the core loaded
                 // (file picker/minimize race): detach and keep the
                 // session alive instead of stopping and reloading.
-                if (!surfaceReady) PSPNativeBridge.detachSurface(generation)
+                if (!surfaceReady || surfaceGeneration != startSurfaceGen) {
+                    attachedSurfaceGeneration = -1
+                    if (!surfaceReady) PSPNativeBridge.detachSurface(generation)
+                } else {
+                    // startSession() already attached this exact surface via initEgl().
+                    attachedSurfaceGeneration = startSurfaceGen
+                }
                 // Belt and braces: reapply through the libretro API
                 // only after the core had time to finish booting, so
                 // GetDiscID() is real. Delayed, never at startup.
@@ -461,25 +420,20 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     startFailed = false
                     val message = startMessage.ifBlank { "PPSSPP iniciado." }
                     lastNativeMessage = message
-                    attachFailed = isAttachErrorMessage(message)
-                    val error = isErrorMessage(message)
-                    statusView.text = message
-                    statusView.setBackgroundColor(
-                        if (error) Color.argb(225, 104, 20, 30)
-                        else Color.argb(165, 12, 16, 29)
-                    )
-                    statusVisible = true
-                    statusView.visibility = View.VISIBLE
-                    if (error) {
-                        cancelStatusAutoHide()
-                    } else {
-                        scheduleStatusAutoHide()
-                    }
-                    // A fresh surface may already be waiting.
-                    if (surfaceReady) {
-                        PSPNativeBridge.attachSurface(
-                            surfaceView.holder.surface, sessionGeneration
+                    if (isAttachErrorMessage(message)) {
+                        attachFailed = true
+                        attachedSurfaceGeneration = -1
+                        showFatalDialog(
+                            title = "Erro na superfície gráfica (PSP)",
+                            message = message,
+                            retryAction = { retryAttachSurface() }
                         )
+                    } else if (isErrorMessage(message)) {
+                        Toast.makeText(this@PSPEmulationActivity, message, Toast.LENGTH_LONG).show()
+                    }
+                    // Only reattach if a DIFFERENT surface arrived while booting.
+                    if (surfaceReady && surfaceGeneration != attachedSurfaceGeneration) {
+                        attachSurfaceIfNeeded(surfaceView.holder.surface)
                         setPausedNative(
                             !activityResumed || manualPaused ||
                             (::controls.isInitialized && controls.isEditMode())
@@ -488,14 +442,16 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 } else {
                     startFailed = true
                     attachFailed = false
+                    attachedSurfaceGeneration = -1
                     lastNativeMessage = ""
-                    cancelStatusAutoHide()
-                    statusView.text = "PSP • falha ao iniciar\n" +
-                        failure.ifBlank { "Confira a imagem e os assets PPSSPP." } +
-                        "\nToque aqui para tentar de novo."
-                    statusView.setBackgroundColor(Color.argb(225, 104, 20, 30))
-                    statusVisible = true
-                    statusView.visibility = View.VISIBLE
+                    showFatalDialog(
+                        title = "Falha ao iniciar PSP",
+                        message = failure.ifBlank { "Confira a imagem e os assets PPSSPP." },
+                        retryAction = {
+                            startFailed = false
+                            attemptStart()
+                        }
+                    )
                 }
             }
         }
@@ -519,11 +475,10 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 menu.add(0, MENU_LOAD_STATE, 2, "Carregar estado")
                 menu.add(0, MENU_EDIT_START, 3, "Editar layout dos controles")
                 menu.add(0, MENU_CONTROLS, 4, if (controlsVisible) "Ocultar controles touch" else "Mostrar controles touch")
-                menu.add(0, MENU_STATUS, 5, if (statusVisible) "Ocultar status" else "Mostrar status")
                 menu.add(
                     0, MENU_PERF, 6,
-                    if (perfVisible) "Ocultar medidor de desempenho"
-                    else "Mostrar medidor de desempenho"
+                    if (perfVisible) "Ocultar FPS"
+                    else "Mostrar FPS"
                 )
                 menu.add(0, MENU_EXIT, 7, "Sair do jogo")
             }
@@ -584,17 +539,11 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         controls.visibility = if (controlsVisible) View.VISIBLE else View.GONE
                         true
                     }
-                    MENU_STATUS -> {
-                        cancelStatusAutoHide()
-                        statusVisible = !statusVisible
-                        statusView.visibility = if (statusVisible) View.VISIBLE else View.GONE
-                        true
-                    }
                     MENU_PERF -> {
                         perfVisible = !perfVisible
                         PSPSettings.savePerfMeter(this@PSPEmulationActivity, perfVisible)
                         perfView.visibility = if (perfVisible) View.VISIBLE else View.GONE
-                        if (perfVisible) perfView.text = "medindo…"
+                        if (perfVisible) perfView.text = "-- FPS"
                         true
                     }
                     MENU_EXIT -> { finish(); true }
@@ -770,14 +719,12 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         surfaceGeneration++
         surfaceReady = holder.surface.isValid
         if (started && sessionGeneration != 0L) {
-            // Returning from the cheat.db picker / minimize: reattach
-            // the new surface to the SAME session. No reload, no
-            // shader recompile, game continues where it stopped.
-            PSPNativeBridge.attachSurface(holder.surface, sessionGeneration)
-            setPausedNative(
-                !activityResumed || manualPaused ||
-                            (::controls.isInitialized && controls.isEditMode())
-            )
+            if (attachSurfaceIfNeeded(holder.surface)) {
+                setPausedNative(
+                    !activityResumed || manualPaused ||
+                        (::controls.isInitialized && controls.isEditMode())
+                )
+            }
         } else {
             startFailed = false
             attemptStart()
@@ -787,7 +734,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         surfaceReady = holder.surface.isValid
         if (started && sessionGeneration != 0L) {
-            PSPNativeBridge.attachSurface(holder.surface, sessionGeneration)
+            attachSurfaceIfNeeded(holder.surface)
         } else {
             attemptStart()
         }
@@ -796,6 +743,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceGeneration++
         surfaceReady = false
+        attachedSurfaceGeneration = -1
         // Opening the cheat.db file picker (or minimizing) destroys the
         // surface but must NOT stop the core: detach and pause, keep
         // the session alive. Only a real exit (onDestroy) stops it.
@@ -823,9 +771,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         handler.post(statusPoll)
         if (started && sessionGeneration != 0L) {
             if (surfaceReady && ::surfaceView.isInitialized) {
-                PSPNativeBridge.attachSurface(
-                    surfaceView.holder.surface, sessionGeneration
-                )
+                attachSurfaceIfNeeded(surfaceView.holder.surface)
             }
             setPausedNative(
                 manualPaused || !surfaceReady ||
@@ -844,8 +790,9 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         destroyed = true
+        errorDialog?.dismiss()
+        errorDialog = null
         cancelCheatReapply()
-        cancelStatusAutoHide()
         handler.removeCallbacks(statusPoll)
         handler.removeCallbacksAndMessages(null)
         if (::controls.isInitialized) controls.releaseAll()
@@ -905,13 +852,22 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         )
     }
 
-    private fun scheduleStatusAutoHide() {
-        cancelStatusAutoHide()
-        handler.postDelayed(hideStatusRunnable, STATUS_AUTO_HIDE_MS)
+    private fun showFatalDialog(title: String, message: String, retryAction: (() -> Unit)? = null) {
+        if (destroyed || isFinishing) return
+        errorDialog?.dismiss()
+        val builder = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setNegativeButton("Fechar", null)
+        if (retryAction != null) {
+            builder.setPositiveButton("Tentar de novo") { _, _ -> retryAction() }
+        }
+        errorDialog = builder.show()
     }
 
-    private fun cancelStatusAutoHide() {
-        handler.removeCallbacks(hideStatusRunnable)
+    private fun formatFpsOnly(stats: String): String {
+        val match = FPS_REGEX.find(stats) ?: return "-- FPS"
+        return "${match.groupValues[1].replace(',', '.')} FPS"
     }
 
     private fun cancelCheatReapply() {
@@ -937,13 +893,12 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
 
     companion object {
         private const val TAG = "OmniCore-PSP"
+        private val FPS_REGEX = Regex("""([0-9]+(?:[.,][0-9]+)?)\s*FPS""", RegexOption.IGNORE_CASE)
         private const val CHEAT_REAPPLY_DELAY_MS = 6000L
         private const val STATUS_POLL_MS = 800L
-        private const val STATUS_AUTO_HIDE_MS = 1800L
         private const val ANALOG_DEADZONE = 0.10f
         private const val MENU_PAUSE = 1
         private const val MENU_CONTROLS = 2
-        private const val MENU_STATUS = 3
         private const val MENU_EXIT = 7
         private const val MENU_SAVE_STATE = 8
         private const val MENU_LOAD_STATE = 9

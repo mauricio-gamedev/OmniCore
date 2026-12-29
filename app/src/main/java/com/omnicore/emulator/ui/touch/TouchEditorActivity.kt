@@ -1,12 +1,18 @@
 package com.omnicore.emulator.ui.touch
 
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -50,6 +56,7 @@ import com.omnicore.emulator.settings.PSPSettings
 import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.theme.OmniCoreTheme
 import com.omnicore.emulator.ui.theme.systemAccent
+import java.io.File
 
 /**
  * Alpha 12 fullscreen landscape touch-controls editor.
@@ -69,18 +76,23 @@ class TouchEditorActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val system = runCatching {
-            ConsoleSystem.valueOf(intent.getStringExtra(EXTRA_SYSTEM).orEmpty())
-        }.getOrNull()
-        if (system == null) {
-            finish()
-            return
-        }
-        hideSystemBars()
-        setContent {
-            OmniCoreTheme {
-                TouchEditorScreen(system = system, onClose = { finish() })
+        val systemExtra = intent?.getStringExtra(EXTRA_SYSTEM)
+        try {
+            val system = runCatching {
+                ConsoleSystem.valueOf(systemExtra.orEmpty())
+            }.getOrNull()
+            if (system == null) {
+                finish()
+                return
             }
+            hideSystemBars()
+            setContent {
+                OmniCoreTheme {
+                    TouchEditorScreen(system = system, onClose = { finish() })
+                }
+            }
+        } catch (t: Throwable) {
+            recordAndShowError(this, systemExtra, t, finishOnDismiss = true)
         }
     }
 
@@ -106,11 +118,77 @@ class TouchEditorActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val TAG = "OmniCore-TouchEditor"
         private const val EXTRA_SYSTEM = "system"
+        private const val CRASH_FILE = "last_editor_crash.txt"
 
         fun intent(context: Context, system: ConsoleSystem): Intent =
             Intent(context, TouchEditorActivity::class.java)
                 .putExtra(EXTRA_SYSTEM, system.name)
+
+        fun recordAndShowError(
+            context: Context,
+            systemName: String?,
+            throwable: Throwable,
+            finishOnDismiss: Boolean = false
+        ) {
+            Log.e(TAG, "Failed to open editor", throwable)
+            val summary = buildString {
+                append("system=").append(systemName ?: "unknown").append('\n')
+                append("sdk=").append(Build.VERSION.SDK_INT).append('\n')
+                append("device=").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
+                append("exception=").append(throwable.javaClass.name).append('\n')
+                append("message=").append(throwable.message ?: "(sem mensagem)").append('\n')
+                append("stack:\n")
+                throwable.stackTrace.take(15).forEach { frame ->
+                    append("  at ").append(frame.toString()).append('\n')
+                }
+                throwable.cause?.let { cause ->
+                    append("cause=").append(cause.javaClass.name)
+                        .append(": ").append(cause.message ?: "(sem mensagem)").append('\n')
+                    cause.stackTrace.take(8).forEach { frame ->
+                        append("  at ").append(frame.toString()).append('\n')
+                    }
+                }
+            }
+            runCatching {
+                File(context.filesDir, CRASH_FILE).writeText(summary)
+            }
+            val activity = context as? Activity
+            if (activity == null || activity.isFinishing || activity.isDestroyed) {
+                runCatching {
+                    Toast.makeText(
+                        context,
+                        "Não foi possível abrir o editor: ${throwable.javaClass.simpleName}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                return
+            }
+            val shortMessage = "Não foi possível abrir o editor de controles.\n\n" +
+                "${throwable.javaClass.simpleName}: ${throwable.message.orEmpty().ifBlank { "erro inesperado" }}"
+            activity.runOnUiThread {
+                runCatching {
+                    AlertDialog.Builder(activity)
+                        .setTitle("Erro ao abrir editor")
+                        .setMessage(shortMessage)
+                        .setNeutralButton("Copiar log") { _, _ ->
+                            runCatching {
+                                val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("OmniCore-TouchEditor", summary))
+                                Toast.makeText(activity, "Log copiado.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .setPositiveButton("Fechar", null)
+                        .setOnDismissListener {
+                            if (finishOnDismiss && !activity.isFinishing) activity.finish()
+                        }
+                        .show()
+                }.onFailure {
+                    if (finishOnDismiss && !activity.isFinishing) activity.finish()
+                }
+            }
+        }
     }
 }
 
@@ -234,32 +312,41 @@ private fun TouchEditorScreen(system: ConsoleSystem, onClose: () -> Unit) {
         androidx.compose.runtime.key(if (system == ConsoleSystem.NINTENDO_64 || system == ConsoleSystem.PLAYSTATION_2) opacity to size else Unit) {
         AndroidView(
             factory = { ctx ->
-                val view: View = when (system) {
-                    ConsoleSystem.PLAYSTATION_1 ->
-                        GamepadOverlayView(ctx, previewMode = true).apply {
-                            onEditFinished = onClose
+                try {
+                    val view: View = when (system) {
+                        ConsoleSystem.PLAYSTATION_1 ->
+                            GamepadOverlayView(ctx, previewMode = true).apply {
+                                onEditFinished = onClose
+                                setEditMode(true)
+                            }
+                        ConsoleSystem.NINTENDO_64 ->
+                            N64GamepadOverlayView(
+                                ctx, N64InputSettings.resolve(ctx), previewMode = true
+                            ).apply {
+                                setEditMode(true)
+                            }
+                        ConsoleSystem.PLAYSTATION_2 ->
+                            PS2GamepadOverlayView(
+                                ctx, PS2InputSettings.resolve(ctx), { _, _ -> }, { _, _ -> }
+                            ).apply {
+                                setEditMode(true)
+                            }
+                        else -> PSPGamepadOverlayView(ctx, previewMode = true).apply {
+                            onSelectionChanged = { selected = it }
+                            applyControlSettings(
+                                opacity, size, PSPSettings.smartOpacity(ctx)
+                            )
                             setEditMode(true)
                         }
-                    ConsoleSystem.NINTENDO_64 ->
-                        N64GamepadOverlayView(ctx, N64InputSettings.resolve(ctx)).apply {
-                            setEditMode(true)
-                        }
-                    ConsoleSystem.PLAYSTATION_2 ->
-                        PS2GamepadOverlayView(
-                            ctx, PS2InputSettings.resolve(ctx), { _, _ -> }, { _, _ -> }
-                        ).apply {
-                            setEditMode(true)
-                        }
-                    else -> PSPGamepadOverlayView(ctx, previewMode = true).apply {
-                        onSelectionChanged = { selected = it }
-                        applyControlSettings(
-                            opacity, size, PSPSettings.smartOpacity(ctx)
-                        )
-                        setEditMode(true)
                     }
+                    overlay = view
+                    view
+                } catch (t: Throwable) {
+                    TouchEditorActivity.recordAndShowError(
+                        ctx, system.name, t, finishOnDismiss = true
+                    )
+                    View(ctx)
                 }
-                overlay = view
-                view
             },
             modifier = Modifier.fillMaxSize()
         )

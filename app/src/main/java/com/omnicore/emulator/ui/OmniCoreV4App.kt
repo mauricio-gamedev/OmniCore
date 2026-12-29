@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,14 +95,16 @@ fun OmniCoreV4App() {
     val store = remember { GameLibraryStore(context) }
     val scope = rememberCoroutineScope()
 
-    var screen by remember { mutableStateOf(OmniHubScreen.LIBRARY) }
+    var screenName by rememberSaveable { mutableStateOf(OmniHubScreen.LIBRARY.name) }
+    val screen = OmniHubScreen.entries.firstOrNull { it.name == screenName } ?: OmniHubScreen.LIBRARY
     var games by remember { mutableStateOf<List<GameEntry>>(emptyList()) }
     var selectedSystem by remember { mutableStateOf<ConsoleSystem?>(null) }
     var importSystem by remember { mutableStateOf<ConsoleSystem?>(null) }
     var importDialog by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    var settingsTarget by remember { mutableStateOf<ConsoleSystem?>(null) }
+    var settingsTargetName by rememberSaveable { mutableStateOf<String?>(null) }
+    val settingsTarget = ConsoleSystem.entries.firstOrNull { it.name == settingsTargetName }
     var cheatGame by remember { mutableStateOf<GameEntry?>(null) }
 
     LaunchedEffect(Unit) {
@@ -192,11 +195,11 @@ fun OmniCoreV4App() {
             onBack = { cheatGame = null }
         )
         settingsSystem != null -> when (settingsSystem) {
-            ConsoleSystem.PLAYSTATION_1 -> PS1SettingsScreen(onBack = { settingsTarget = null })
-            ConsoleSystem.NINTENDO_64 -> N64SettingsScreen(onBack = { settingsTarget = null })
-            ConsoleSystem.PLAYSTATION_2 -> PS2SettingsScreen(onBack = { settingsTarget = null })
-            ConsoleSystem.PSP -> PSPSettingsScreen(onBack = { settingsTarget = null })
-            else -> settingsTarget = null
+            ConsoleSystem.PLAYSTATION_1 -> PS1SettingsScreen(onBack = { settingsTargetName = null })
+            ConsoleSystem.NINTENDO_64 -> N64SettingsScreen(onBack = { settingsTargetName = null })
+            ConsoleSystem.PLAYSTATION_2 -> PS2SettingsScreen(onBack = { settingsTargetName = null })
+            ConsoleSystem.PSP -> PSPSettingsScreen(onBack = { settingsTargetName = null })
+            else -> settingsTargetName = null
         }
         else -> Box(Modifier.fillMaxSize().background(OmniBlack)) {
         Scaffold(
@@ -212,28 +215,28 @@ fun OmniCoreV4App() {
                 NavigationBar(containerColor = OmniBlack, tonalElevation = 0.dp) {
                     NavigationBarItem(
                         selected = screen == OmniHubScreen.LIBRARY,
-                        onClick = { screen = OmniHubScreen.LIBRARY },
+                        onClick = { screenName = OmniHubScreen.LIBRARY.name },
                         icon = { Text("▦") },
                         label = { Text("Biblioteca") },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = OmniAccent, selectedTextColor = OmniAccent, indicatorColor = OmniAccent.copy(alpha = 0.20f))
                     )
                     NavigationBarItem(
                         selected = screen == OmniHubScreen.SYSTEMS,
-                        onClick = { screen = OmniHubScreen.SYSTEMS },
+                        onClick = { screenName = OmniHubScreen.SYSTEMS.name },
                         icon = { Text("◉") },
                         label = { Text("Sistemas") },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = OmniAccent2, selectedTextColor = OmniAccent2, indicatorColor = OmniAccent2.copy(alpha = 0.20f))
                     )
                     NavigationBarItem(
                         selected = screen == OmniHubScreen.ACHIEVEMENTS,
-                        onClick = { screen = OmniHubScreen.ACHIEVEMENTS },
+                        onClick = { screenName = OmniHubScreen.ACHIEVEMENTS.name },
                         icon = { Text("★") },
                         label = { Text("Conquistas") },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = OmniGold, selectedTextColor = OmniGold, indicatorColor = OmniGold.copy(alpha = 0.20f))
                     )
                     NavigationBarItem(
                         selected = screen == OmniHubScreen.SETTINGS,
-                        onClick = { screen = OmniHubScreen.SETTINGS },
+                        onClick = { screenName = OmniHubScreen.SETTINGS.name },
                         icon = { Text("⚙") },
                         label = { Text("Ajustes") },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = OmniAccent, selectedTextColor = OmniAccent, indicatorColor = OmniAccent.copy(alpha = 0.20f))
@@ -272,7 +275,7 @@ fun OmniCoreV4App() {
                     OmniHubScreen.SYSTEMS -> OmniSystems(games = games)
                     OmniHubScreen.ACHIEVEMENTS -> AchievementsScreen()
                     OmniHubScreen.SETTINGS -> OmniSettings(
-                        onSettings = { settingsTarget = it }
+                        onSettings = { settingsTargetName = it.name }
                     )
                 }
             }

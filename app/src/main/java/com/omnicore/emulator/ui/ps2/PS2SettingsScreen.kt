@@ -1,5 +1,6 @@
 package com.omnicore.emulator.ui.ps2
 
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +38,7 @@ import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.ui.components.SystemSettingsTabs
 import com.omnicore.emulator.emulation.PS2GamepadOverlayView
+import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.ToggleRow
 import com.omnicore.emulator.ui.components.TouchControlsPreview
 import com.omnicore.emulator.ui.touch.TouchEditorActivity
@@ -56,7 +59,13 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
     var config by remember { mutableStateOf(PS2Settings.resolve(context)) }
     var input by remember { mutableStateOf(PS2InputSettings.resolve(context)) }
     var bios by remember { mutableStateOf(PS2BiosManager.read(context)) }
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var showFps by remember {
+        mutableStateOf(
+            context.getSharedPreferences("ps2_hud_prefs", Context.MODE_PRIVATE)
+                .getBoolean("show_fps", false)
+        )
+    }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var previewRefresh by remember { mutableIntStateOf(0) }
 
     val biosPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -260,6 +269,18 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                         checked = config.frameLimit,
                         accent = accent
                     ) { saveCore(config.copy(frameLimit = it)) }
+                    ToggleRow(
+                        title = "Mostrar FPS",
+                        subtitle = "Exibe apenas o FPS atual durante o jogo.",
+                        checked = showFps,
+                        accent = accent
+                    ) { enabled ->
+                        showFps = enabled
+                        context.getSharedPreferences("ps2_hud_prefs", Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean("show_fps", enabled)
+                            .apply()
+                    }
                     Text(
                         "Primeiro baseline PCSX2: afinidade explícita e ADPF ficam desligados até termos medição física no aparelho.",
                         style = MaterialTheme.typography.bodySmall
@@ -285,7 +306,7 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                         }
                     )
                     Text(
-                        "Dois analógicos, D-pad, □ △ ○ ✕, L1/L2/R1/R2, L3/R3, Start e Select com multitouch independente.",
+                        "Controles DualShock 2 completos com multitouch.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -297,27 +318,25 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AssistChip(
-                            onClick = { saveInput(input.copy(touchOpacity = (input.touchOpacity - 0.08f).coerceAtLeast(0.22f))) },
-                            label = { Text("Opacidade −") }
-                        )
-                        Text("${(input.touchOpacity * 100).toInt()}%")
-                        AssistChip(
-                            onClick = { saveInput(input.copy(touchOpacity = (input.touchOpacity + 0.08f).coerceAtMost(1f))) },
-                            label = { Text("Opacidade +") }
-                        )
+                    PercentSlider(
+                        title = "Opacidade geral",
+                        value = (input.touchOpacity * 100).toInt().coerceIn(22, 100),
+                        min = 22,
+                        max = 100,
+                        step = 2,
+                        accent = accent
+                    ) { value ->
+                        saveInput(input.copy(touchOpacity = (value / 100f).coerceIn(0.22f, 1f)))
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AssistChip(
-                            onClick = { saveInput(input.copy(touchScale = (input.touchScale - 0.06f).coerceAtLeast(0.70f))) },
-                            label = { Text("Tamanho −") }
-                        )
-                        Text("${(input.touchScale * 100).toInt()}%")
-                        AssistChip(
-                            onClick = { saveInput(input.copy(touchScale = (input.touchScale + 0.06f).coerceAtMost(1.30f))) },
-                            label = { Text("Tamanho +") }
-                        )
+                    PercentSlider(
+                        title = "Tamanho geral",
+                        value = (input.touchScale * 100).toInt().coerceIn(70, 130),
+                        min = 70,
+                        max = 130,
+                        step = 5,
+                        accent = accent
+                    ) { value ->
+                        saveInput(input.copy(touchScale = (value / 100f).coerceIn(0.70f, 1.30f)))
                     }
                     ToggleRow("Fade automático", "Reduz o overlay quando ele está ocioso.", input.dynamicOpacity, accent) {
                         saveInput(input.copy(dynamicOpacity = it))

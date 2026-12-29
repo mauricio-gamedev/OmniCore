@@ -320,6 +320,12 @@ void LibretroHost::processSurfaceRequests() {
     }
 
     // Attach (possibly replacing a previous window surface).
+    if (attachWindow == window_ &&
+        surfaceAttached_.load(std::memory_order_acquire) &&
+        eglSurface_ != EGL_NO_SURFACE) {
+        ANativeWindow_release(attachWindow);
+        return;
+    }
     if (eglConfig_ == nullptr) {
         // Defensive: a config must exist for the whole session; if a
         // previous teardown path lost it, choose one again instead of
