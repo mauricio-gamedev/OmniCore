@@ -190,10 +190,11 @@ std::uint64_t LibretroHost::start(ANativeWindow* window, RuntimeConfig config) {
     setMessage("Carregando PPSSPP...");
     thread_ = std::thread(&LibretroHost::run, this);
 
+    bool completed = false;
     bool success = false;
     {
         std::unique_lock<std::mutex> lock(startupMutex_);
-        const bool completed = startupCondition_.wait_for(
+        completed = startupCondition_.wait_for(
             lock, std::chrono::seconds(25), [this] { return startupComplete_; });
         success = completed && startupSuccess_;
     }
