@@ -49,7 +49,6 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
     var sensitivity by remember { mutableIntStateOf(PSPSettings.analogSensitivity(context)) }
     var vibration by remember { mutableIntStateOf(PSPSettings.vibrationIntensity(context)) }
     var smartOpacity by remember { mutableStateOf(PSPSettings.smartOpacity(context)) }
-    var floating by remember { mutableStateOf(PSPSettings.analogFloating(context)) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     fun saveCustom(next: PSPSettings.Config) {
@@ -247,15 +246,9 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                         sensitivity = it
                         PSPSettings.saveAnalogSensitivity(context, it)
                     }
-                    ToggleRow(
-                        "Analógico flutuante",
-                        "Padrão desligado (fixo na posição do layout). Ligado = nasce onde o polegar toca e segue o dedo.",
-                        floating,
-                        accent = accent
-                    ) {
-                        floating = it
-                        PSPSettings.saveAnalogFloating(context, it)
-                    }
+                    SectionNote(
+                        "Analógico sempre fixo na posição salva do layout (modo flutuante desativado)."
+                    )
                     }
                 }
 

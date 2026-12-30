@@ -132,7 +132,8 @@ class PSPGamepadOverlayView(
     private var analogX = 0f
     private var analogY = 0f
     private var analogPointerId = INVALID_POINTER
-    private var analogFloating = PSPSettings.analogFloating(context)
+    // Alpha 16: enforce fixed analog stick even if legacy prefs contain true.
+    private val analogFloating = false
     // Dynamic center of the floating stick while a thumb holds it.
     private var analogCenterX = 0f
     private var analogCenterY = 0f
@@ -224,7 +225,6 @@ class PSPGamepadOverlayView(
         analogDeadzone = PSPSettings.analogDeadzone(context) / 100f
         analogSensitivity = PSPSettings.analogSensitivity(context) / 100f
         vibrationIntensity = PSPSettings.vibrationIntensity(context)
-        analogFloating = PSPSettings.analogFloating(context)
         layoutControls()
         invalidate()
     }

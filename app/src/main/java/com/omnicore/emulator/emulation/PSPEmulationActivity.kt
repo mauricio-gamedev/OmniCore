@@ -560,6 +560,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         controlsVisible = true
                         controls.visibility = View.VISIBLE
                         controls.setEditMode(true)
+                        PSPNativeBridge.releasePhysicalInput()
                         if (started) setPausedNative(true)
                         Toast.makeText(
                             this@PSPEmulationActivity,
@@ -719,6 +720,9 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isGamepadSource(event.source)) {
+            if (manualPaused || (::controls.isInitialized && controls.isEditMode())) {
+                return super.dispatchKeyEvent(event)
+            }
             val button = when (event.keyCode) {
                 KeyEvent.KEYCODE_BUTTON_A -> 0
                 KeyEvent.KEYCODE_BUTTON_B -> 8
@@ -747,6 +751,9 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_MOVE && isGamepadSource(event.source)) {
+            if (manualPaused || (::controls.isInitialized && controls.isEditMode())) {
+                return super.onGenericMotionEvent(event)
+            }
             val x = shapeAxis(event.getAxisValue(MotionEvent.AXIS_X))
             val y = shapeAxis(event.getAxisValue(MotionEvent.AXIS_Y))
             PSPNativeBridge.setPhysicalAnalog(event.deviceId, x, y)

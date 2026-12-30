@@ -703,6 +703,12 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         val isJoystick = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
         if (started && isJoystick && event.action == MotionEvent.ACTION_MOVE) {
+            if (::controls.isInitialized && controls.isEditing()) {
+                stopPhysicalTankAssist(clearButtons = true)
+                NativeBridge.setAnalog(0, 0f, 0f)
+                NativeBridge.setAnalog(1, 0f, 0f)
+                return super.onGenericMotionEvent(event)
+            }
             val input = InputSettings.resolveForGame(this, gameKey)
             val lx = normalizedAxis(event, MotionEvent.AXIS_X)
             val ly = normalizedAxis(event, MotionEvent.AXIS_Y)
@@ -818,6 +824,9 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             else -> null
         }
         if (id != null && started) {
+            if (::controls.isInitialized && controls.isEditing()) {
+                return super.dispatchKeyEvent(event)
+            }
             if (id in 4..7 && event.action == KeyEvent.ACTION_DOWN) stopPhysicalTankAssist(clearButtons = true)
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> NativeBridge.setButton(id, true)
