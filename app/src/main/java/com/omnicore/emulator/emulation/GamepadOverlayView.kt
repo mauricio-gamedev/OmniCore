@@ -1181,8 +1181,12 @@ class GamepadOverlayView(
         val next = regionPressed + analogDpadPressed
         if (next == committedButtons) return
         if (!previewMode) {
-            (committedButtons - next).forEach { NativeBridge.setButton(it, false) }
-            (next - committedButtons).forEach { NativeBridge.setButton(it, true) }
+            (committedButtons - next).forEach {
+                NativeBridge.setButton(it, false, NativeBridge.ButtonSource.VIRTUAL_TOUCH)
+            }
+            (next - committedButtons).forEach {
+                NativeBridge.setButton(it, true, NativeBridge.ButtonSource.VIRTUAL_TOUCH)
+            }
         }
         committedButtons = next
         scheduleRedraw()

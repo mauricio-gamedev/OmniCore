@@ -146,7 +146,7 @@ class PSPGamepadOverlayView(
     private var vibrationIntensity = PSPSettings.vibrationIntensity(context)
     private val smartDimRunnable = Runnable { invalidate() }
 
-    private var editMode = false
+    @Volatile private var editMode = false
     private var selectedKey: String? = null
     private var editSnapshot: String? = null
     private var dragPointerId = INVALID_POINTER

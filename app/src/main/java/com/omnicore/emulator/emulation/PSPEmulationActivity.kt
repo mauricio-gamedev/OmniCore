@@ -304,12 +304,15 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun shouldStayPaused(): Boolean =
+        shouldPauseForLifecycle() ||
+            pendingAttachSurfaceGeneration >= 0 ||
+            attachedSurfaceGeneration != surfaceGeneration
+
+    private fun shouldPauseForLifecycle(): Boolean =
         manualPaused ||
             !activityResumed ||
             !surfaceReady ||
             attachFailed ||
-            pendingAttachSurfaceGeneration >= 0 ||
-            attachedSurfaceGeneration != surfaceGeneration ||
             (::controls.isInitialized && controls.isEditMode())
 
     private fun setPausedNative(paused: Boolean) {
@@ -447,13 +450,20 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 // session alive instead of stopping and reloading.
                 if (!surfaceReady || surfaceGeneration != startSurfaceGen) {
                     attachedSurfaceGeneration = -1
+                    pendingAttachSurfaceGeneration = -1
                     if (!surfaceReady) {
                         PSPNativeBridge.detachSurface(generation, surfaceGeneration.toLong())
                     }
+                    // Never leave the stale initial window running; runOnUiThread will
+                    // attach the replacement surface (which confirms EGL while paused).
+                    PSPNativeBridge.setPaused(true, generation)
                 } else {
                     // Wait for the native emulation loop to confirm the first
                     // eglSwapBuffers before marking this surface attached.
                     attachedSurfaceGeneration = -1
+                    if (shouldPauseForLifecycle()) {
+                        PSPNativeBridge.setPaused(true, generation)
+                    }
                 }
                 // Belt and braces: reapply through the libretro API
                 // only after the core had time to finish booting, so
@@ -483,11 +493,6 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         }
                     }
                 }
-                PSPNativeBridge.setPaused(
-                    !activityResumed || !surfaceReady || manualPaused ||
-                        (::controls.isInitialized && controls.isEditMode()),
-                    generation
-                )
             }
 
             runOnUiThread {
@@ -496,14 +501,49 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 started = generation != 0L
                 if (started) {
                     startFailed = false
-                    if (surfaceReady && surfaceGeneration == startSurfaceGen &&
-                        attachedSurfaceGeneration != startSurfaceGen
+                    val holderSurfaceValid = ::surfaceView.isInitialized && surfaceView.holder.surface.isValid
+                    if (surfaceReady && holderSurfaceValid &&
+                        surfaceGeneration == startSurfaceGen &&
+                        attachedSurfaceGeneration != startSurfaceGen &&
+                        pendingAttachSurfaceGeneration < 0
                     ) {
-                        pendingAttachSurfaceGeneration = startSurfaceGen
-                        handler.removeCallbacks(statusPoll)
-                        handler.postDelayed(statusPoll, ATTACH_POLL_MS)
-                    } else if (surfaceReady && surfaceGeneration != attachedSurfaceGeneration) {
+                        val attach = PSPNativeBridge.attachStatus(generation)
+                        when {
+                            attach.state == PSPNativeBridge.AttachState.ATTACHED &&
+                                attach.surfaceGeneration == startSurfaceGen.toLong() -> {
+                                attachedSurfaceGeneration = startSurfaceGen
+                                pendingAttachSurfaceGeneration = -1
+                                attachFailed = false
+                                attachRetryCount = 0
+                                setPausedNative(shouldStayPaused())
+                            }
+                            attach.state == PSPNativeBridge.AttachState.FAILED -> {
+                                handleAttachFailure(attach, showDialogWhenSurfaceMissing = true)
+                            }
+                            attach.state == PSPNativeBridge.AttachState.DETACHED -> {
+                                handleAttachFailure(attach, showDialogWhenSurfaceMissing = false)
+                            }
+                            else -> {
+                                // Native startup bootstrap only promotes Pending -> Attached
+                                // after its first api_.run() + eglSwapBuffers() on the active
+                                // startSurfaceGen (psp_libretro_host.cpp:2049-2108). Keep
+                                // paused if lifecycle requires it; otherwise poll until the
+                                // active generation confirms ATTACHED.
+                                pendingAttachSurfaceGeneration = startSurfaceGen
+                                setPausedNative(shouldPauseForLifecycle() || !holderSurfaceValid)
+                                handler.removeCallbacks(statusPoll)
+                                handler.postDelayed(statusPoll, ATTACH_POLL_MS)
+                            }
+                        }
+                    } else if (surfaceReady && holderSurfaceValid &&
+                        surfaceGeneration != attachedSurfaceGeneration
+                    ) {
+                        setPausedNative(true)
                         attachSurfaceIfNeeded(surfaceView.holder.surface)
+                    } else {
+                        attachedSurfaceGeneration = -1
+                        pendingAttachSurfaceGeneration = -1
+                        setPausedNative(true)
                     }
                 } else {
                     startFailed = true

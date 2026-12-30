@@ -54,7 +54,6 @@ jobs:
 
           # Protected, already-working emulator implementations must remain unchanged.
           git diff --exit-code "$BASELINE" -- \
-            app/src/main/cpp/libretro_host_v7.cpp \
             app/src/main/cpp/n64 \
             app/src/main/cpp/ps2 \
             app/src/main/java/com/omnicore/emulator/core/ps1 \

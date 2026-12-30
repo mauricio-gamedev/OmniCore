@@ -130,6 +130,13 @@ Java_com_omnicore_emulator_core_nativebridge_NativeBridge_nativeIsRunning(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_omnicore_emulator_core_nativebridge_NativeBridge_nativeSetPaused(
+        JNIEnv* /* env */, jobject /* thiz */, jboolean paused) {
+    std::lock_guard<std::mutex> lock(gSessionMutex);
+    if (gSession) gSession->setPaused(paused == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_omnicore_emulator_core_nativebridge_NativeBridge_nativeSetButton(
         JNIEnv* /* env */, jobject /* thiz */, jint id, jboolean pressed) {
     std::lock_guard<std::mutex> lock(gSessionMutex);

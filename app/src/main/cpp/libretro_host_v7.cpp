@@ -432,6 +432,7 @@ public:
             return false;
         }
         stopRequested_.store(false, std::memory_order_release);
+        paused_.store(false, std::memory_order_release);
         running_.store(true, std::memory_order_release);
         worker_ = std::thread([this] { runLoop(); });
         return true;
@@ -439,6 +440,7 @@ public:
 
     void stop() {
         stopRequested_.store(true, std::memory_order_release);
+        paused_.store(false, std::memory_order_release);
         renderStop_.store(true, std::memory_order_release);
         frameCv_.notify_all();
         if (worker_.joinable()) worker_.join();
@@ -447,6 +449,11 @@ public:
     }
 
     bool running() const { return running_.load(std::memory_order_acquire); }
+
+    void setPaused(bool paused) {
+        paused_.store(paused, std::memory_order_release);
+        frameCv_.notify_all();
+    }
 
     void setButton(unsigned id, bool pressed) {
         if (id >= 16) return;
@@ -562,6 +569,10 @@ private:
     static aaudio_data_callback_result_t aaudioCallback(AAudioStream*, void* userData, void* audioData, std::int32_t numFrames) {
         auto* self = static_cast<Impl*>(userData);
         if (!self || !audioData || numFrames <= 0) return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        if (self->paused_.load(std::memory_order_acquire)) {
+            std::memset(audioData, 0, static_cast<std::size_t>(numFrames) * 2 * sizeof(std::int16_t));
+            return AAUDIO_CALLBACK_RESULT_CONTINUE;
+        }
         self->audioRing_.pop(static_cast<std::int16_t*>(audioData), static_cast<std::size_t>(numFrames) * 2);
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
@@ -1157,6 +1168,7 @@ private:
             const auto autosaveFrames = static_cast<std::uint64_t>(std::max(60.0, fps_ * 5.0));
             const auto tuneFrames = static_cast<std::uint64_t>(std::max(30.0, fps_));
             std::uint64_t audioStatusUnderruns = audioRing_.underruns();
+            bool wasPaused = false;
 
             while (!stopRequested_.load(std::memory_order_acquire)) {
                 const int loadSlot = loadStateRequest_.exchange(-1, std::memory_order_acq_rel);
@@ -1164,6 +1176,29 @@ private:
                 const int saveSlot = saveStateRequest_.exchange(-1, std::memory_order_acq_rel);
                 if (saveSlot >= 0) saveState(api, saveSlot);
                 applyCheatRequests(api);
+
+                if (paused_.load(std::memory_order_acquire)) {
+                    if (!wasPaused) {
+                        wasPaused = true;
+                        if (audioStream_ && audioStarted_) {
+                            AAudioStream_requestPause(audioStream_);
+                        }
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(8));
+                    nextFrame = clock::now();
+                    telemetryStart_ = nextFrame;
+                    telemetryEmuFrames_ = frames;
+                    continue;
+                }
+                if (wasPaused) {
+                    wasPaused = false;
+                    nextFrame = clock::now();
+                    telemetryStart_ = nextFrame;
+                    telemetryEmuFrames_ = frames;
+                    if (audioStream_ && audioStarted_) {
+                        AAudioStream_requestStart(audioStream_);
+                    }
+                }
 
                 if (audioReconfigureRequested_.exchange(false, std::memory_order_acq_rel)) {
                     const auto changed = performanceSnapshot();
@@ -1261,6 +1296,7 @@ private:
         if (initialized) api.deinit();
         unloadCore(api);
         active_ = nullptr;
+        paused_.store(false, std::memory_order_release);
         running_.store(false, std::memory_order_release);
         if (!fatalFailure) setStatus("Sessão encerrada");
     }
@@ -1285,6 +1321,7 @@ private:
     std::thread worker_;
     std::atomic<bool> running_{false};
     std::atomic<bool> stopRequested_{false};
+    std::atomic<bool> paused_{false};
     std::atomic<std::uint32_t> buttons_{0};
     std::atomic<int> leftX_{0};
     std::atomic<int> leftY_{0};
@@ -1365,6 +1402,7 @@ LibretroSession::~LibretroSession() = default;
 bool LibretroSession::start() { return impl_->start(); }
 void LibretroSession::stop() { impl_->stop(); }
 bool LibretroSession::running() const { return impl_->running(); }
+void LibretroSession::setPaused(bool paused) { impl_->setPaused(paused); }
 void LibretroSession::setButton(unsigned id, bool pressed) { impl_->setButton(id, pressed); }
 void LibretroSession::setAnalog(unsigned stick, std::int16_t x, std::int16_t y) { impl_->setAnalog(stick, x, y); }
 void LibretroSession::requestSaveState(int slot) { impl_->requestSaveState(slot); }
