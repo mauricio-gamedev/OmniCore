@@ -440,11 +440,11 @@ public:
 
     void stop() {
         stopRequested_.store(true, std::memory_order_release);
-        paused_.store(false, std::memory_order_release);
         renderStop_.store(true, std::memory_order_release);
         frameCv_.notify_all();
         if (worker_.joinable()) worker_.join();
         stopRenderThread();
+        paused_.store(false, std::memory_order_release);
         running_.store(false, std::memory_order_release);
     }
 

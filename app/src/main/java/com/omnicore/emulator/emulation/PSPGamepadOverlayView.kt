@@ -147,6 +147,7 @@ class PSPGamepadOverlayView(
     private val smartDimRunnable = Runnable { invalidate() }
 
     @Volatile private var editMode = false
+    @Volatile var gameplayInputEnabled = true
     private var selectedKey: String? = null
     private var editSnapshot: String? = null
     private var dragPointerId = INVALID_POINTER
@@ -494,6 +495,7 @@ class PSPGamepadOverlayView(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (editMode) return onEditorTouch(event)
+        if (!gameplayInputEnabled) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val index = event.actionIndex

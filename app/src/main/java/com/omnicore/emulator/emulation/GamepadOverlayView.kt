@@ -387,11 +387,18 @@ class GamepadOverlayView(
         val base = min(width, height)
         labels.forEachIndexed { index, label ->
             val rect = quickMenuItemRect(index)
-            fillPaint.color = Color.argb(if (index == 6) 130 else 80, 120, 105, 225)
+            val disabled = index == 3 && !editModeAllowed
+            fillPaint.color = when {
+                disabled -> Color.argb(46, 95, 100, 120)
+                index == 6 -> Color.argb(130, 120, 105, 225)
+                else -> Color.argb(80, 120, 105, 225)
+            }
             canvas.drawRoundRect(rect, rect.height() * 0.24f, rect.height() * 0.24f, fillPaint)
             textPaint.textSize = if (label.length > 10) base * 0.014f else base * 0.018f
+            textPaint.alpha = if (disabled) 128 else 245
             canvas.drawText(label, rect.centerX(), textBaseline(rect.centerY()), textPaint)
         }
+        textPaint.alpha = 245
         textPaint.textSize = min(width, height) * 0.014f
         canvas.drawText("4 dedos: ocultar/mostrar overlay", panel.centerX(), panel.bottom - min(width, height) * 0.018f, textPaint)
     }
@@ -592,7 +599,13 @@ class GamepadOverlayView(
             0 -> { NativeBridge.saveState(0); showToast("Save state solicitado") }
             1 -> { NativeBridge.loadState(0); showToast("Carregando save state") }
             2 -> showStatusDialog()
-            3 -> setEditMode(true)
+            3 -> {
+                if (!editModeAllowed) {
+                    showToast("Aguarde o jogo iniciar para editar os controles.")
+                } else {
+                    setEditMode(true)
+                }
+            }
             4 -> showVisualDialog()
             5 -> showLayoutDialog()
             6 -> showCheatDialog()
@@ -696,11 +709,21 @@ class GamepadOverlayView(
     var onEditFinished: (() -> Unit)? = null
     /** Notifies the hosting Activity when in-game edit mode toggles so physical inputs can be released. */
     var onEditModeChanged: ((Boolean) -> Unit)? = null
+    private var editModeAllowed: Boolean = true
+
+    fun setEditModeAllowed(allowed: Boolean) {
+        editModeAllowed = allowed
+        scheduleRedraw()
+    }
 
     fun toggleEditMode() = setEditMode(!editMode)
     fun isEditing(): Boolean = editMode
 
     fun setEditMode(enabled: Boolean) {
+        if (enabled && !editModeAllowed) {
+            showToast("Aguarde o jogo iniciar para editar os controles.")
+            return
+        }
         val changed = editMode != enabled
         editMode = enabled
         menuVisible = false

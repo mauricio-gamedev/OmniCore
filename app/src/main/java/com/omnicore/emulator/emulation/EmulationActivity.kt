@@ -161,12 +161,17 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         ))
 
         controls = GamepadOverlayView(this).apply {
+            setEditModeAllowed(false)
             onEditModeChanged = { editing ->
                 if (editing) {
                     releasePhysicalInputs()
                     if (started) NativeBridge.setPaused(true)
+                } else if (!activityResumed) {
+                    if (started) NativeBridge.setPaused(true)
                 } else if (started) {
-                    NativeBridge.setPaused(!activityResumed)
+                    NativeBridge.setPaused(false)
+                } else if (::surfaceView.isInitialized && surfaceView.holder.surface.isValid) {
+                    tryStart(surfaceView.holder.surface)
                 }
             }
         }
@@ -255,7 +260,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                     sessionDir = prepared.sessionDir
                     sessionPersistent = prepared.persistent
                     gamePath = prepared.path
-                    if (surfaceView.holder.surface.isValid) tryStart(surfaceView.holder.surface)
+                    if (activityResumed && surfaceView.holder.surface.isValid) tryStart(surfaceView.holder.surface)
                 }.onFailure { error ->
                     showFatalDialog("Falha ao preparar jogo (PS1)", error.message ?: "não consegui preparar o jogo")
                 }
@@ -615,7 +620,9 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun tryStart(surface: Surface) {
-        if (started || !surface.isValid) return
+        if (started || destroyed || !activityResumed || !surface.isValid ||
+            (::controls.isInitialized && controls.isEditing())
+        ) return
         val path = gamePath ?: return
         val ok = NativeBridge.startPs1(
             gamePath = path,
@@ -634,8 +641,10 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         )
         started = ok
         if (ok) {
+            if (::controls.isInitialized) controls.setEditModeAllowed(true)
             NativeBridge.setPaused(!activityResumed || (::controls.isInitialized && controls.isEditing()))
         } else {
+            if (::controls.isInitialized) controls.setEditModeAllowed(false)
             showFatalDialog("Falha ao iniciar PS1", "O runtime nativo recusou iniciar a sessão.")
         }
     }
@@ -715,9 +724,12 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     private fun stopSession() {
         releasePhysicalInputs()
-        if (::controls.isInitialized) controls.releaseAll()
+        if (::controls.isInitialized) {
+            controls.setEditModeAllowed(false)
+            controls.releaseAll()
+        }
         if (started) {
-            NativeBridge.setPaused(false)
+            NativeBridge.setPaused(true)
             NativeBridge.stop()
         }
         started = false
