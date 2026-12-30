@@ -73,6 +73,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private var physicalTankButtons: Set<Int> = emptySet()
     private var physicalTankGestureActive = false
     private var physicalTankLoopRunning = false
+    private val pressedPhysicalButtons = mutableSetOf<Int>()
+    private var physicalDpadProjected = false
     private val physicalTankRunnable = object : Runnable {
         override fun run() {
             if (!physicalTankLoopRunning) return
@@ -157,7 +159,11 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             Gravity.CENTER
         ))
 
-        controls = GamepadOverlayView(this)
+        controls = GamepadOverlayView(this).apply {
+            onEditModeChanged = { editing ->
+                if (editing) releasePhysicalInputs()
+            }
+        }
         root.addView(controls, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -637,7 +643,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onPause() {
-        stopPhysicalTankAssist(clearButtons = true)
+        releasePhysicalInputs()
         stopSession()
         super.onPause()
     }
@@ -694,19 +700,34 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun stopSession() {
-        stopPhysicalTankAssist(clearButtons = true)
+        releasePhysicalInputs()
         if (::controls.isInitialized) controls.releaseAll()
         if (started) NativeBridge.stop()
         started = false
+    }
+
+    private fun releasePhysicalInputs() {
+        stopPhysicalTankAssist(clearButtons = true)
+        if (started) {
+            NativeBridge.setAnalog(0, 0f, 0f)
+            NativeBridge.setAnalog(1, 0f, 0f)
+            if (physicalDpadProjected) clearPhysicalDpad()
+            if (pressedPhysicalButtons.isNotEmpty()) {
+                val snapshot = pressedPhysicalButtons.toList()
+                pressedPhysicalButtons.clear()
+                snapshot.forEach { NativeBridge.setButton(it, false) }
+            }
+        } else {
+            physicalDpadProjected = false
+            pressedPhysicalButtons.clear()
+        }
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         val isJoystick = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
         if (started && isJoystick && event.action == MotionEvent.ACTION_MOVE) {
             if (::controls.isInitialized && controls.isEditing()) {
-                stopPhysicalTankAssist(clearButtons = true)
-                NativeBridge.setAnalog(0, 0f, 0f)
-                NativeBridge.setAnalog(1, 0f, 0f)
+                releasePhysicalInputs()
                 return super.onGenericMotionEvent(event)
             }
             val input = InputSettings.resolveForGame(this, gameKey)
@@ -777,6 +798,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     private fun applyPhysicalDpadProjection(x: Float, y: Float) {
         val threshold = 0.42f
+        physicalDpadProjected = true
         NativeBridge.setButton(4, y <= -threshold)
         NativeBridge.setButton(5, y >= threshold)
         NativeBridge.setButton(6, x <= -threshold)
@@ -784,6 +806,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun clearPhysicalDpad() {
+        physicalDpadProjected = false
         NativeBridge.setButton(4, false)
         NativeBridge.setButton(5, false)
         NativeBridge.setButton(6, false)
@@ -825,12 +848,21 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         }
         if (id != null && started) {
             if (::controls.isInitialized && controls.isEditing()) {
+                if (event.action == KeyEvent.ACTION_UP && pressedPhysicalButtons.remove(id)) {
+                    NativeBridge.setButton(id, false)
+                }
                 return super.dispatchKeyEvent(event)
             }
             if (id in 4..7 && event.action == KeyEvent.ACTION_DOWN) stopPhysicalTankAssist(clearButtons = true)
             when (event.action) {
-                KeyEvent.ACTION_DOWN -> NativeBridge.setButton(id, true)
-                KeyEvent.ACTION_UP -> NativeBridge.setButton(id, false)
+                KeyEvent.ACTION_DOWN -> {
+                    pressedPhysicalButtons.add(id)
+                    NativeBridge.setButton(id, true)
+                }
+                KeyEvent.ACTION_UP -> {
+                    pressedPhysicalButtons.remove(id)
+                    NativeBridge.setButton(id, false)
+                }
             }
             return true
         }

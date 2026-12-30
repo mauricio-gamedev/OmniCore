@@ -60,7 +60,9 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var pendingSurfaceRetry = false
     @Volatile private var fatalBootFailed = false
     @Volatile private var perfActive = false
+    @Volatile private var perfGeneration = 0L
     private val perfLock = Any()
+    private var perfSamplerRunnable: Runnable? = null
     private var errorDialog: AlertDialog? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var transientBootRetries = 0
@@ -81,10 +83,11 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var perfThread: HandlerThread
     private lateinit var perfHandler: Handler
 
-    private val perfSampler = object : Runnable {
+    private fun createPerfSampler(generation: Long): Runnable = object : Runnable {
         override fun run() {
-            if (destroyed || !started || !perfActive) return
+            if (!canRunEmulation() || !perfActive || generation != perfGeneration) return
             val telemetry = backend.telemetry()
+            if (!canRunEmulation() || !perfActive || generation != perfGeneration) return
             PS2GameTuning.observe(
                 context = this@PS2EmulationActivity,
                 gameIdentity = gameIdentity(),
@@ -94,16 +97,18 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                 frameLimitRequested = ps2Config.frameLimit,
                 caps = capabilities
             )
-            if (showFps && !destroyed && perfActive) {
+            if (showFps && canRunEmulation() && perfActive && generation == perfGeneration) {
                 runOnUiThread {
-                    if (!destroyed && started && showFps) {
+                    if (canRunEmulation() && showFps && perfActive && generation == perfGeneration) {
                         fpsView.text = formatFpsOnly(telemetry.measuredFps)
                         fpsView.visibility = View.VISIBLE
                     }
                 }
             }
             synchronized(perfLock) {
-                if (!destroyed && started && perfActive && ::perfThread.isInitialized && perfThread.isAlive) {
+                if (canRunEmulation() && perfActive && generation == perfGeneration &&
+                    ::perfThread.isInitialized && perfThread.isAlive
+                ) {
                     perfHandler.postDelayed(this, PERF_SAMPLE_MS)
                 }
             }
@@ -586,22 +591,37 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             .show()
     }
 
+    private fun canRunEmulation(): Boolean =
+        !destroyed && started && activityResumed && surfaceValid && !manualPaused &&
+            !(::controls.isInitialized && controls.isEditMode())
+
     private fun startPerfSampler(immediate: Boolean = false) {
         synchronized(perfLock) {
-            if (destroyed || !started || !::perfHandler.isInitialized || !::perfThread.isInitialized || !perfThread.isAlive) {
+            if (!canRunEmulation() || !::perfHandler.isInitialized || !::perfThread.isInitialized || !perfThread.isAlive) {
+                perfActive = false
+                perfGeneration++
+                perfSamplerRunnable?.let { if (::perfHandler.isInitialized) perfHandler.removeCallbacks(it) }
+                perfSamplerRunnable = null
                 return
             }
+            perfSamplerRunnable?.let { perfHandler.removeCallbacks(it) }
+            val gen = ++perfGeneration
+            val runnable = createPerfSampler(gen)
+            perfSamplerRunnable = runnable
             perfActive = true
-            perfHandler.removeCallbacks(perfSampler)
-            if (immediate) perfHandler.post(perfSampler)
-            else perfHandler.postDelayed(perfSampler, PERF_SAMPLE_MS)
+            if (immediate) perfHandler.post(runnable)
+            else perfHandler.postDelayed(runnable, PERF_SAMPLE_MS)
         }
     }
 
     private fun stopPerfSampler() {
         synchronized(perfLock) {
             perfActive = false
-            if (::perfHandler.isInitialized) perfHandler.removeCallbacks(perfSampler)
+            perfGeneration++
+            if (::perfHandler.isInitialized) {
+                perfSamplerRunnable?.let { perfHandler.removeCallbacks(it) }
+            }
+            perfSamplerRunnable = null
         }
     }
 
@@ -610,7 +630,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isGamepadSource(event.source)) {
-            if (!started || manualPaused || (::controls.isInitialized && controls.isEditMode())) {
+            if (!canRunEmulation()) {
                 return super.dispatchKeyEvent(event)
             }
             val id = when (event.keyCode) {
@@ -642,7 +662,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_MOVE && isGamepadSource(event.source)) {
-            if (!started || manualPaused || (::controls.isInitialized && controls.isEditMode())) {
+            if (!canRunEmulation()) {
                 return super.onGenericMotionEvent(event)
             }
             val left = shapePhysicalStick(

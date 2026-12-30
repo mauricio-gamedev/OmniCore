@@ -694,17 +694,21 @@ class GamepadOverlayView(
 
     /** Alpha 12: fullscreen editor closes when CONCLUIR is tapped. */
     var onEditFinished: (() -> Unit)? = null
+    /** Notifies the hosting Activity when in-game edit mode toggles so physical inputs can be released. */
+    var onEditModeChanged: ((Boolean) -> Unit)? = null
 
     fun toggleEditMode() = setEditMode(!editMode)
     fun isEditing(): Boolean = editMode
 
     fun setEditMode(enabled: Boolean) {
+        val changed = editMode != enabled
         editMode = enabled
         menuVisible = false
         editPointerId = -1
         editTargetKey = null
         if (!enabled) selectedEditKey = null
         releaseAll()
+        if (changed) onEditModeChanged?.invoke(enabled)
         if (enabled) showToast("EDITAR: arraste controles; selecione um e use TAM − / TAM +")
         scheduleRedraw()
     }

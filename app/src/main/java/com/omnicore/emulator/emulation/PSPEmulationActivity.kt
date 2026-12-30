@@ -109,9 +109,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                                 errorDialog = null
                                 errorDialogShowingAttach = false
                             }
-                            if (surfaceReady && !manualPaused &&
-                                !(::controls.isInitialized && controls.isEditMode())
-                            ) {
+                            if (!shouldStayPaused()) {
                                 setPausedNative(false)
                             }
                         }
@@ -305,6 +303,15 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun shouldStayPaused(): Boolean =
+        manualPaused ||
+            !activityResumed ||
+            !surfaceReady ||
+            attachFailed ||
+            pendingAttachSurfaceGeneration >= 0 ||
+            attachedSurfaceGeneration != surfaceGeneration ||
+            (::controls.isInitialized && controls.isEditMode())
+
     private fun setPausedNative(paused: Boolean) {
         PSPNativeBridge.setPaused(paused, sessionGeneration)
     }
@@ -477,7 +484,9 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     }
                 }
                 PSPNativeBridge.setPaused(
-                    !activityResumed || !surfaceReady || manualPaused, generation
+                    !activityResumed || !surfaceReady || manualPaused ||
+                        (::controls.isInitialized && controls.isEditMode()),
+                    generation
                 )
             }
 
@@ -546,7 +555,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         manualPaused = !manualPaused
                         controls.releaseAll()
                         PSPNativeBridge.releasePhysicalInput()
-                        setPausedNative(manualPaused || !activityResumed)
+                        if (started) setPausedNative(shouldStayPaused())
                         Toast.makeText(
                             this@PSPEmulationActivity,
                             if (manualPaused) "PSP pausado" else "PSP continuando",
@@ -571,13 +580,13 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     }
                     MENU_EDIT_DONE -> {
                         controls.finishEditMode()
-                        if (started) setPausedNative(manualPaused || !activityResumed)
+                        if (started) setPausedNative(shouldStayPaused())
                         Toast.makeText(this@PSPEmulationActivity, "Layout dos controles salvo.", Toast.LENGTH_SHORT).show()
                         true
                     }
                     MENU_EDIT_CANCEL -> {
                         controls.cancelEditMode()
-                        if (started) setPausedNative(manualPaused || !activityResumed)
+                        if (started) setPausedNative(shouldStayPaused())
                         Toast.makeText(this@PSPEmulationActivity, "Edição cancelada; layout anterior restaurado.", Toast.LENGTH_SHORT).show()
                         true
                     }
@@ -693,7 +702,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             val message = PSPNativeBridge.lastMessage()
             runOnUiThread {
                 if (started && !destroyed) {
-                    setPausedNative(manualPaused || !activityResumed || controls.isEditMode())
+                    setPausedNative(shouldStayPaused())
                 }
                 if (destroyed) return@runOnUiThread
                 Toast.makeText(
@@ -837,10 +846,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 attachSurfaceIfNeeded(surfaceView.holder.surface)
             }
             if (pendingAttachSurfaceGeneration < 0) {
-                setPausedNative(
-                    manualPaused || !surfaceReady ||
-                        (::controls.isInitialized && controls.isEditMode())
-                )
+                setPausedNative(shouldStayPaused())
             }
         } else if (::surfaceView.isInitialized) {
             startFailed = false
