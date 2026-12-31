@@ -109,9 +109,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                                 errorDialog = null
                                 errorDialogShowingAttach = false
                             }
-                            if (surfaceReady && !manualPaused &&
-                                !(::controls.isInitialized && controls.isEditMode())
-                            ) {
+                            syncGameplayInputState()
+                            if (!shouldStayPaused()) {
                                 setPausedNative(false)
                             }
                         }
@@ -141,6 +140,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     attachedSurfaceGeneration = -1
                     pendingAttachSurfaceGeneration = -1
                     errorDialogShowingAttach = false
+                    syncGameplayInputState()
                     showFatalDialog(
                         title = "Runtime PSP encerrado",
                         message = PSPNativeBridge.lastMessage().ifBlank { "O emulador PSP parou inesperadamente." },
@@ -205,7 +205,11 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             )
         )
 
-        controls = PSPGamepadOverlayView(this)
+        controls = PSPGamepadOverlayView(this).apply {
+            // Keep user gameplay input gated until the native host confirms ATTACHED
+            // for the active surfaceGeneration (bootstrap may run its first swap).
+            gameplayInputEnabled = false
+        }
         root.addView(
             controls,
             FrameLayout.LayoutParams(
@@ -305,6 +309,51 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun shouldStayPaused(): Boolean =
+        shouldPauseForLifecycle() ||
+            pendingAttachSurfaceGeneration >= 0 ||
+            attachedSurfaceGeneration != surfaceGeneration
+
+    private fun isActiveSurfaceValid(): Boolean =
+        surfaceReady && ::surfaceView.isInitialized && surfaceView.holder.surface.isValid
+
+    private fun isAttachConfirmed(): Boolean =
+        started &&
+            !destroyed &&
+            !attachFailed &&
+            isActiveSurfaceValid() &&
+            pendingAttachSurfaceGeneration < 0 &&
+            attachedSurfaceGeneration == surfaceGeneration
+
+    private fun canAcceptGameplayInput(): Boolean =
+        isAttachConfirmed() &&
+            activityResumed &&
+            !manualPaused &&
+            !(::controls.isInitialized && controls.isEditMode())
+
+    private fun canEnterEditMode(): Boolean =
+        isAttachConfirmed() && activityResumed
+
+    private fun syncGameplayInputState() {
+        val allowInput = canAcceptGameplayInput()
+        if (::controls.isInitialized) {
+            controls.gameplayInputEnabled = allowInput
+            if (!allowInput && !controls.isEditMode()) {
+                controls.releaseAll()
+            }
+        }
+        if (!allowInput) {
+            PSPNativeBridge.releasePhysicalInput()
+        }
+    }
+
+    private fun shouldPauseForLifecycle(): Boolean =
+        manualPaused ||
+            !activityResumed ||
+            !isActiveSurfaceValid() ||
+            attachFailed ||
+            (::controls.isInitialized && controls.isEditMode())
+
     private fun setPausedNative(paused: Boolean) {
         PSPNativeBridge.setPaused(paused, sessionGeneration)
     }
@@ -323,6 +372,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             // Confirm attachedSurfaceGeneration only after the native EGL attach succeeds.
             pendingAttachSurfaceGeneration = currentGen
             attachFailed = false
+            syncGameplayInputState()
             handler.removeCallbacks(statusPoll)
             handler.postDelayed(statusPoll, ATTACH_POLL_MS)
         } else {
@@ -330,6 +380,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             attachedSurfaceGeneration = -1
             attachFailed = true
             setPausedNative(true)
+            syncGameplayInputState()
             errorDialogShowingAttach = true
             showFatalDialog(
                 title = "Erro na superfície gráfica (PSP)",
@@ -359,8 +410,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
         pendingAttachSurfaceGeneration = -1
         attachedSurfaceGeneration = -1
         setPausedNative(true)
-        val surfaceValid = surfaceReady && ::surfaceView.isInitialized &&
-            surfaceView.holder.surface.isValid
+        syncGameplayInputState()
+        val surfaceValid = isActiveSurfaceValid()
         if (surfaceValid && attachRetryCount < MAX_ATTACH_RETRIES) {
             attachRetryCount++
             attachSurfaceIfNeeded(surfaceView.holder.surface, force = true)
@@ -440,13 +491,20 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 // session alive instead of stopping and reloading.
                 if (!surfaceReady || surfaceGeneration != startSurfaceGen) {
                     attachedSurfaceGeneration = -1
+                    pendingAttachSurfaceGeneration = -1
                     if (!surfaceReady) {
                         PSPNativeBridge.detachSurface(generation, surfaceGeneration.toLong())
                     }
+                    // Never leave the stale initial window running; runOnUiThread will
+                    // attach the replacement surface (which confirms EGL while paused).
+                    PSPNativeBridge.setPaused(true, generation)
                 } else {
                     // Wait for the native emulation loop to confirm the first
                     // eglSwapBuffers before marking this surface attached.
                     attachedSurfaceGeneration = -1
+                    if (shouldPauseForLifecycle()) {
+                        PSPNativeBridge.setPaused(true, generation)
+                    }
                 }
                 // Belt and braces: reapply through the libretro API
                 // only after the core had time to finish booting, so
@@ -476,9 +534,6 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         }
                     }
                 }
-                PSPNativeBridge.setPaused(
-                    !activityResumed || !surfaceReady || manualPaused, generation
-                )
             }
 
             runOnUiThread {
@@ -487,14 +542,54 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 started = generation != 0L
                 if (started) {
                     startFailed = false
-                    if (surfaceReady && surfaceGeneration == startSurfaceGen &&
-                        attachedSurfaceGeneration != startSurfaceGen
+                    val holderSurfaceValid = ::surfaceView.isInitialized && surfaceView.holder.surface.isValid
+                    if (surfaceReady && holderSurfaceValid &&
+                        surfaceGeneration == startSurfaceGen &&
+                        attachedSurfaceGeneration != startSurfaceGen &&
+                        pendingAttachSurfaceGeneration < 0
                     ) {
-                        pendingAttachSurfaceGeneration = startSurfaceGen
-                        handler.removeCallbacks(statusPoll)
-                        handler.postDelayed(statusPoll, ATTACH_POLL_MS)
-                    } else if (surfaceReady && surfaceGeneration != attachedSurfaceGeneration) {
+                        val attach = PSPNativeBridge.attachStatus(generation)
+                        when {
+                            attach.state == PSPNativeBridge.AttachState.ATTACHED &&
+                                attach.surfaceGeneration == startSurfaceGen.toLong() -> {
+                                attachedSurfaceGeneration = startSurfaceGen
+                                pendingAttachSurfaceGeneration = -1
+                                attachFailed = false
+                                attachRetryCount = 0
+                                syncGameplayInputState()
+                                setPausedNative(shouldStayPaused())
+                            }
+                            attach.state == PSPNativeBridge.AttachState.FAILED -> {
+                                handleAttachFailure(attach, showDialogWhenSurfaceMissing = true)
+                            }
+                            attach.state == PSPNativeBridge.AttachState.DETACHED -> {
+                                handleAttachFailure(attach, showDialogWhenSurfaceMissing = false)
+                            }
+                            else -> {
+                                // Native startup bootstrap only promotes Pending -> Attached
+                                // after its first api_.run() + eglSwapBuffers() on the active
+                                // startSurfaceGen (psp_libretro_host.cpp:2049-2108). Keep
+                                // paused if lifecycle/surface requires it; otherwise allow
+                                // the bootstrap swap to run WITHOUT user input or edit mode
+                                // until the active generation confirms ATTACHED.
+                                pendingAttachSurfaceGeneration = startSurfaceGen
+                                syncGameplayInputState()
+                                setPausedNative(shouldPauseForLifecycle() || !holderSurfaceValid)
+                                handler.removeCallbacks(statusPoll)
+                                handler.postDelayed(statusPoll, ATTACH_POLL_MS)
+                            }
+                        }
+                    } else if (surfaceReady && holderSurfaceValid &&
+                        surfaceGeneration != attachedSurfaceGeneration
+                    ) {
+                        setPausedNative(true)
+                        syncGameplayInputState()
                         attachSurfaceIfNeeded(surfaceView.holder.surface)
+                    } else {
+                        attachedSurfaceGeneration = -1
+                        pendingAttachSurfaceGeneration = -1
+                        setPausedNative(true)
+                        syncGameplayInputState()
                     }
                 } else {
                     startFailed = true
@@ -502,6 +597,7 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     attachedSurfaceGeneration = -1
                     pendingAttachSurfaceGeneration = -1
                     errorDialogShowingAttach = false
+                    syncGameplayInputState()
                     showFatalDialog(
                         title = "Falha ao iniciar PSP",
                         message = failure.ifBlank { "Confira a imagem e os assets PPSSPP." },
@@ -531,7 +627,15 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                 menu.add(0, MENU_PAUSE, 0, if (manualPaused) "Continuar jogo" else "Pausar jogo")
                 menu.add(0, MENU_SAVE_STATE, 1, "Salvar estado")
                 menu.add(0, MENU_LOAD_STATE, 2, "Carregar estado")
-                menu.add(0, MENU_EDIT_START, 3, "Editar layout dos controles")
+                val editAllowed = canEnterEditMode()
+                val editLabel = when {
+                    editAllowed -> "Editar controles"
+                    pendingAttachSurfaceGeneration >= 0 -> "Editar controles (aguardando vídeo…)"
+                    else -> "Editar controles (indisponível)"
+                }
+                menu.add(0, MENU_EDIT_START, 3, editLabel).apply {
+                    isEnabled = editAllowed
+                }
                 menu.add(0, MENU_CONTROLS, 4, if (controlsVisible) "Ocultar controles touch" else "Mostrar controles touch")
                 menu.add(
                     0, MENU_PERF, 6,
@@ -546,7 +650,8 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                         manualPaused = !manualPaused
                         controls.releaseAll()
                         PSPNativeBridge.releasePhysicalInput()
-                        setPausedNative(manualPaused || !activityResumed)
+                        syncGameplayInputState()
+                        if (started) setPausedNative(shouldStayPaused())
                         Toast.makeText(
                             this@PSPEmulationActivity,
                             if (manualPaused) "PSP pausado" else "PSP continuando",
@@ -557,9 +662,18 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     MENU_SAVE_STATE -> { showStateSlots(save = true); true }
                     MENU_LOAD_STATE -> { showStateSlots(save = false); true }
                     MENU_EDIT_START -> {
+                        if (!canEnterEditMode()) {
+                            Toast.makeText(
+                                this@PSPEmulationActivity,
+                                "Aguarde a superfície de vídeo confirmar para editar os controles.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@setOnMenuItemClickListener true
+                        }
                         controlsVisible = true
                         controls.visibility = View.VISIBLE
                         controls.setEditMode(true)
+                        syncGameplayInputState()
                         if (started) setPausedNative(true)
                         Toast.makeText(
                             this@PSPEmulationActivity,
@@ -570,13 +684,15 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
                     }
                     MENU_EDIT_DONE -> {
                         controls.finishEditMode()
-                        if (started) setPausedNative(manualPaused || !activityResumed)
+                        syncGameplayInputState()
+                        if (started) setPausedNative(shouldStayPaused())
                         Toast.makeText(this@PSPEmulationActivity, "Layout dos controles salvo.", Toast.LENGTH_SHORT).show()
                         true
                     }
                     MENU_EDIT_CANCEL -> {
                         controls.cancelEditMode()
-                        if (started) setPausedNative(manualPaused || !activityResumed)
+                        syncGameplayInputState()
+                        if (started) setPausedNative(shouldStayPaused())
                         Toast.makeText(this@PSPEmulationActivity, "Edição cancelada; layout anterior restaurado.", Toast.LENGTH_SHORT).show()
                         true
                     }
@@ -691,8 +807,9 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             }
             val message = PSPNativeBridge.lastMessage()
             runOnUiThread {
+                syncGameplayInputState()
                 if (started && !destroyed) {
-                    setPausedNative(manualPaused || !activityResumed || controls.isEditMode())
+                    setPausedNative(shouldStayPaused())
                 }
                 if (destroyed) return@runOnUiThread
                 Toast.makeText(
@@ -719,6 +836,9 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isGamepadSource(event.source)) {
+            if (!canAcceptGameplayInput()) {
+                return super.dispatchKeyEvent(event)
+            }
             val button = when (event.keyCode) {
                 KeyEvent.KEYCODE_BUTTON_A -> 0
                 KeyEvent.KEYCODE_BUTTON_B -> 8
@@ -747,6 +867,9 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_MOVE && isGamepadSource(event.source)) {
+            if (!canAcceptGameplayInput()) {
+                return super.onGenericMotionEvent(event)
+            }
             val x = shapeAxis(event.getAxisValue(MotionEvent.AXIS_X))
             val y = shapeAxis(event.getAxisValue(MotionEvent.AXIS_Y))
             PSPNativeBridge.setPhysicalAnalog(event.deviceId, x, y)
@@ -807,14 +930,13 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             PSPNativeBridge.detachSurface(sessionGeneration, surfaceGeneration.toLong())
             setPausedNative(true)
         }
-        PSPNativeBridge.releasePhysicalInput()
+        syncGameplayInputState()
     }
 
     override fun onPause() {
         activityResumed = false
         handler.removeCallbacks(statusPoll)
-        if (::controls.isInitialized) controls.releaseAll()
-        PSPNativeBridge.releasePhysicalInput()
+        syncGameplayInputState()
         if (started) setPausedNative(true)
         super.onPause()
     }
@@ -829,14 +951,13 @@ class PSPEmulationActivity : Activity(), SurfaceHolder.Callback {
             if (surfaceReady && ::surfaceView.isInitialized) {
                 attachSurfaceIfNeeded(surfaceView.holder.surface)
             }
+            syncGameplayInputState()
             if (pendingAttachSurfaceGeneration < 0) {
-                setPausedNative(
-                    manualPaused || !surfaceReady ||
-                        (::controls.isInitialized && controls.isEditMode())
-                )
+                setPausedNative(shouldStayPaused())
             }
         } else if (::surfaceView.isInitialized) {
             startFailed = false
+            syncGameplayInputState()
             attemptStart()
         }
     }

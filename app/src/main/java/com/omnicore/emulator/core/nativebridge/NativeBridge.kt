@@ -76,6 +76,7 @@ object NativeBridge {
             activeGameKey = gameKey
             activeStateDir = stateDir
             stateLoadGeneration.incrementAndGet()
+            resetButtonSourcesLocal()
         }
         return started
     }
@@ -84,13 +85,92 @@ object NativeBridge {
         stateLoadGeneration.incrementAndGet()
         activeGameKey = ""
         activeStateDir = ""
+        clearAllButtonSources()
         if (loaded) runCatching { nativeStop() }
     }
 
     fun isRunning(): Boolean = loaded && runCatching { nativeIsRunning() }.getOrDefault(false)
 
-    fun setButton(id: Int, pressed: Boolean) {
-        if (loaded) runCatching { nativeSetButton(id, pressed) }
+    fun setPaused(paused: Boolean) {
+        if (loaded) runCatching { nativeSetPaused(paused) }
+    }
+
+    object ButtonSource {
+        const val VIRTUAL_TOUCH = 1 shl 0
+        const val PHYSICAL_KEY = 1 shl 1
+        const val PHYSICAL_DPAD_PROJECTION = 1 shl 2
+        const val PHYSICAL_TANK_ASSIST = 1 shl 3
+    }
+
+    private val buttonLock = Any()
+    private val buttonSourceMasks = IntArray(16)
+    private var combinedButtonMask = 0
+
+    private fun resetButtonSourcesLocal() {
+        synchronized(buttonLock) {
+            buttonSourceMasks.fill(0)
+            combinedButtonMask = 0
+        }
+    }
+
+    fun setButton(id: Int, pressed: Boolean, source: Int = ButtonSource.VIRTUAL_TOUCH) {
+        if (!loaded || id !in 0..15) return
+        val effectivePressed: Boolean
+        val changed: Boolean
+        synchronized(buttonLock) {
+            val bit = 1 shl id
+            val prevCombined = (combinedButtonMask and bit) != 0
+            val nextMask = if (pressed) {
+                buttonSourceMasks[id] or source
+            } else {
+                buttonSourceMasks[id] and source.inv()
+            }
+            buttonSourceMasks[id] = nextMask
+            effectivePressed = nextMask != 0
+            changed = effectivePressed != prevCombined
+            if (changed) {
+                combinedButtonMask = if (effectivePressed) {
+                    combinedButtonMask or bit
+                } else {
+                    combinedButtonMask and bit.inv()
+                }
+            }
+        }
+        if (changed) runCatching { nativeSetButton(id, effectivePressed) }
+    }
+
+    fun clearButtonSources(sourceMask: Int) {
+        if (!loaded) return
+        val toRelease = mutableListOf<Int>()
+        synchronized(buttonLock) {
+            for (id in 0..15) {
+                val prev = buttonSourceMasks[id]
+                if ((prev and sourceMask) == 0) continue
+                val next = prev and sourceMask.inv()
+                buttonSourceMasks[id] = next
+                val bit = 1 shl id
+                if (next == 0 && (combinedButtonMask and bit) != 0) {
+                    combinedButtonMask = combinedButtonMask and bit.inv()
+                    toRelease.add(id)
+                }
+            }
+        }
+        toRelease.forEach { id -> runCatching { nativeSetButton(id, false) } }
+    }
+
+    fun clearAllButtonSources() {
+        val toRelease = mutableListOf<Int>()
+        synchronized(buttonLock) {
+            for (id in 0..15) {
+                val bit = 1 shl id
+                if ((combinedButtonMask and bit) != 0) toRelease.add(id)
+                buttonSourceMasks[id] = 0
+            }
+            combinedButtonMask = 0
+        }
+        if (loaded) {
+            toRelease.forEach { id -> runCatching { nativeSetButton(id, false) } }
+        }
     }
 
     fun setAnalog(stick: Int, x: Float, y: Float) {
@@ -216,6 +296,7 @@ object NativeBridge {
         aggressiveFramePacing: Boolean
     )
     private external fun nativeIsRunning(): Boolean
+    private external fun nativeSetPaused(paused: Boolean)
     private external fun nativeSetButton(id: Int, pressed: Boolean)
     private external fun nativeSetAnalog(stick: Int, x: Int, y: Int)
     private external fun nativeSetModernTankIntent(x: Int, y: Int, active: Boolean): Boolean

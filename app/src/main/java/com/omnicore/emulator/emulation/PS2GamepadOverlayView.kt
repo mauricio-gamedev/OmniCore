@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.View
 import com.omnicore.emulator.settings.PS2InputSettings
 import com.virtualapplications.play.InputManagerConstants
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 
@@ -55,7 +56,12 @@ class PS2GamepadOverlayView(
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = resources.displayMetrics.density * 1.55f
+        strokeWidth = resources.displayMetrics.density * 1.30f
+    }
+    private val edgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(110, 0, 0, 0)
+        style = Paint.Style.STROKE
+        strokeWidth = resources.displayMetrics.density * 0.95f
     }
     private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -151,19 +157,20 @@ class PS2GamepadOverlayView(
             PS2InputSettings.OverlayPreset.COMPACT -> 0.82f
         }
         val scale = config.touchScale * presetScale
-        val normal = short * 0.050f * scale
-        val small = short * 0.037f * scale
-        val face = short * 0.052f * scale
-        val stickRadius = short * 0.091f * scale
+        val density = resources.displayMetrics.density
+        val normal = maxOf(short * 0.052f, 21f * density) * scale
+        val small = maxOf(short * 0.042f, 17f * density) * scale
+        val face = maxOf(short * 0.056f, 24f * density) * scale
+        val stickRadius = maxOf(short * 0.096f, 40f * density) * scale
 
-        // Device-tested ergonomic baseline: both sticks stay in the natural lower
-        // thumb arcs, with the right stick moved out of the centre playfield.
-        placeStick(leftStick, 0.18f, 0.79f, stickRadius)
-        placeStick(rightStick, 0.70f, 0.79f, stickRadius)
+        // Ergonomic baseline (Alpha 16): fixed sticks in natural lower thumb
+        // arcs with clear vertical separation from D-pad and face clusters.
+        placeStick(leftStick, 0.175f, 0.785f, stickRadius)
+        placeStick(rightStick, 0.700f, 0.785f, stickRadius)
 
         val dX = 0.125f
-        val dY = 0.58f
-        val dRadius = normal * 0.82f
+        val dY = 0.455f
+        val dRadius = normal * 0.90f
         val dSpaceX = dRadius * 1.36f / w
         val dSpaceY = dRadius * 1.36f / h
         place("up", dX, dY - dSpaceY, dRadius)
@@ -171,26 +178,26 @@ class PS2GamepadOverlayView(
         place("left", dX - dSpaceX, dY, dRadius)
         place("right", dX + dSpaceX, dY, dRadius)
 
-        val fX = 0.88f
-        val fY = 0.58f
-        val fSpaceX = face * 1.43f / w
-        val fSpaceY = face * 1.43f / h
+        val fX = 0.875f
+        val fY = 0.495f
+        val fSpaceX = face * 1.46f / w
+        val fSpaceY = face * 1.46f / h
         place("triangle", fX, fY - fSpaceY, face)
         place("cross", fX, fY + fSpaceY, face)
         place("square", fX - fSpaceX, fY, face)
         place("circle", fX + fSpaceX, fY, face)
 
-        // Shoulder controls form a predictable upper rail and have generous
-        // invisible hit targets, while their visible footprint stays compact.
-        place("l2", 0.10f, 0.095f, small * 1.08f)
-        place("l1", 0.25f, 0.095f, small * 1.08f)
-        place("r1", 0.75f, 0.095f, small * 1.08f)
-        place("r2", 0.90f, 0.095f, small * 1.08f)
+        // Wide rounded-rectangle shoulder controls on a clean upper rail.
+        place("l2", 0.105f, 0.105f, small * 1.15f)
+        place("l1", 0.255f, 0.105f, small * 1.15f)
+        place("r1", 0.745f, 0.105f, small * 1.15f)
+        place("r2", 0.895f, 0.105f, small * 1.15f)
 
-        place("select", 0.455f, 0.88f, small * 0.88f)
-        place("start", 0.545f, 0.88f, small * 0.88f)
-        place("l3", 0.29f, 0.91f, small * 0.72f)
-        place("r3", 0.80f, 0.91f, small * 0.72f)
+        // Smaller, separated secondary pills along the bottom edge.
+        place("select", 0.435f, 0.905f, small * 0.92f)
+        place("start", 0.565f, 0.905f, small * 0.92f)
+        place("l3", 0.315f, 0.905f, small * 0.82f)
+        place("r3", 0.825f, 0.905f, small * 0.82f)
         postInvalidateOnAnimation()
     }
 
@@ -234,24 +241,30 @@ class PS2GamepadOverlayView(
     }
 
     private fun drawStick(canvas: Canvas, stick: Stick, opacity: Float) {
-        fillPaint.color = Color.argb(alpha(48, opacity), 215, 222, 240)
-        strokePaint.color = Color.argb(alpha(190, opacity), 244, 247, 255)
+        val held = stick.pointerId != INVALID_POINTER
+        fillPaint.color = Color.argb(alpha(96, opacity), 12, 16, 26)
+        strokePaint.color = Color.argb(alpha(if (held) 238 else 192, opacity), 240, 245, 255)
+        edgeStrokePaint.alpha = alpha(105, opacity)
         canvas.drawCircle(stick.centerX, stick.centerY, stick.radius, fillPaint)
+        canvas.drawCircle(stick.centerX, stick.centerY, stick.radius + resources.displayMetrics.density * 0.6f, edgeStrokePaint)
         canvas.drawCircle(stick.centerX, stick.centerY, stick.radius, strokePaint)
 
-        guidePaint.color = Color.argb(alpha(88, opacity), 235, 240, 255)
+        guidePaint.color = Color.argb(alpha(78, opacity), 232, 238, 255)
         canvas.drawCircle(stick.centerX, stick.centerY, stick.radius * 0.56f, guidePaint)
+        canvas.drawCircle(stick.centerX, stick.centerY, stick.radius * config.analogDeadzone.coerceIn(0.08f, 0.30f), guidePaint)
+        fillPaint.color = Color.argb(alpha(128, opacity), 236, 242, 255)
+        canvas.drawCircle(stick.centerX, stick.centerY, stick.radius * 0.06f, fillPaint)
 
-        val knobRadius = stick.radius * 0.39f
+        val knobRadius = stick.radius * 0.36f
         fillPaint.color = Color.argb(
-            alpha(if (stick.pointerId == INVALID_POINTER) 132 else 205, opacity),
-            235,
+            alpha(if (held) 215 else 150, opacity),
+            if (held) 215 else 235,
             240,
             252
         )
-        strokePaint.color = Color.argb(alpha(210, opacity), 255, 255, 255)
-        val knobX = stick.centerX + stick.valueX * stick.radius * 0.56f
-        val knobY = stick.centerY + stick.valueY * stick.radius * 0.56f
+        strokePaint.color = Color.argb(alpha(if (held) 250 else 205, opacity), 255, 255, 255)
+        val knobX = stick.centerX + stick.valueX * stick.radius * 0.62f
+        val knobY = stick.centerY + stick.valueY * stick.radius * 0.62f
         canvas.drawCircle(knobX, knobY, knobRadius, fillPaint)
         canvas.drawCircle(knobX, knobY, knobRadius, strokePaint)
 
@@ -263,13 +276,23 @@ class PS2GamepadOverlayView(
     private fun drawButton(canvas: Canvas, button: ButtonRegion, opacity: Float) {
         val isPressed = pressed.getOrElse(button.id) { false }
         val rgb = accentRgb(button.accent)
-        fillPaint.color = Color.argb(alpha(if (isPressed) 178 else 58, opacity), rgb[0], rgb[1], rgb[2])
-        strokePaint.color = Color.argb(alpha(if (isPressed) 255 else 202, opacity), rgb[0], rgb[1], rgb[2])
+        fillPaint.color = if (isPressed) {
+            Color.argb(alpha(198, opacity), rgb[0], rgb[1], rgb[2])
+        } else {
+            Color.argb(alpha(112, opacity), 14, 18, 28)
+        }
+        strokePaint.color = if (isPressed) {
+            Color.argb(alpha(255, opacity), 255, 255, 255)
+        } else {
+            Color.argb(alpha(206, opacity), (rgb[0] + 245) / 2, (rgb[1] + 248) / 2, (rgb[2] + 255) / 2)
+        }
+        edgeStrokePaint.alpha = alpha(100, opacity)
 
-        val radius = button.radius
+        val radius = button.radius * if (isPressed && (button.shape == Shape.CIRCLE || button.shape == Shape.DPAD)) 1.06f else 1f
         when (button.shape) {
             Shape.CIRCLE -> {
                 canvas.drawCircle(button.x, button.y, radius, fillPaint)
+                canvas.drawCircle(button.x, button.y, radius + resources.displayMetrics.density * 0.6f, edgeStrokePaint)
                 canvas.drawCircle(button.x, button.y, radius, strokePaint)
             }
             Shape.DPAD -> {
@@ -280,23 +303,37 @@ class PS2GamepadOverlayView(
                 canvas.drawRoundRect(rect, radius * 0.23f, radius * 0.23f, strokePaint)
             }
             Shape.PILL -> {
-                val halfW = radius * 1.35f
-                val halfH = radius * 0.58f
+                val halfW = radius * PILL_HALF_W
+                val halfH = radius * PILL_HALF_H
                 rect.set(button.x - halfW, button.y - halfH, button.x + halfW, button.y + halfH)
                 canvas.drawRoundRect(rect, halfH, halfH, fillPaint)
                 canvas.drawRoundRect(rect, halfH, halfH, strokePaint)
             }
             Shape.SHOULDER -> {
-                val halfW = radius * 1.58f
-                val halfH = radius * 0.63f
+                val halfW = radius * SHOULDER_HALF_W
+                val halfH = radius * SHOULDER_HALF_H
                 rect.set(button.x - halfW, button.y - halfH, button.x + halfW, button.y + halfH)
-                canvas.drawRoundRect(rect, radius * 0.28f, radius * 0.28f, fillPaint)
-                canvas.drawRoundRect(rect, radius * 0.28f, radius * 0.28f, strokePaint)
+                canvas.drawRoundRect(rect, radius * 0.30f, radius * 0.30f, fillPaint)
+                canvas.drawRoundRect(rect, radius * 0.30f, radius * 0.30f, strokePaint)
             }
         }
 
         if (editMode && selectedKey == button.key) {
-            canvas.drawCircle(button.x, button.y, radius * 1.35f, editPaint)
+            when (button.shape) {
+                Shape.SHOULDER -> {
+                    val hw = button.radius * SHOULDER_HALF_W * 1.15f
+                    val hh = button.radius * SHOULDER_HALF_H * 1.24f
+                    rect.set(button.x - hw, button.y - hh, button.x + hw, button.y + hh)
+                    canvas.drawRoundRect(rect, button.radius * 0.34f, button.radius * 0.34f, editPaint)
+                }
+                Shape.PILL -> {
+                    val hw = button.radius * PILL_HALF_W * 1.16f
+                    val hh = button.radius * PILL_HALF_H * 1.26f
+                    rect.set(button.x - hw, button.y - hh, button.x + hw, button.y + hh)
+                    canvas.drawRoundRect(rect, hh, hh, editPaint)
+                }
+                else -> canvas.drawCircle(button.x, button.y, button.radius * 1.24f, editPaint)
+            }
         }
 
         textPaint.alpha = alpha(if (isPressed) 255 else 248, opacity)
@@ -378,8 +415,8 @@ class PS2GamepadOverlayView(
         if (oldId != NO_BUTTON) {
             val old = buttons.firstOrNull { it.id == oldId }
             if (old != null) {
-                val holdScale = if (old.shape == Shape.DPAD) 1.36f else 1.66f
-                if (hypot(x - old.x, y - old.y) <= old.radius * holdScale) return
+                val holdScale = if (old.shape == Shape.DPAD) 1.36f else 1.50f
+                if (buttonHitRatio(x, y, old) <= holdScale) return
             }
         }
 
@@ -396,33 +433,46 @@ class PS2GamepadOverlayView(
 
     private fun findButton(x: Float, y: Float): ButtonRegion? {
         var best: ButtonRegion? = null
-        var bestDistance = Float.MAX_VALUE
+        var bestRatio = Float.MAX_VALUE
         for (button in buttons) {
             if (!config.showDpad && isDpad(button.id)) continue
             if (!config.showL3R3 && isStickClick(button.id)) continue
-            val distance = hypot(x - button.x, y - button.y)
-            val hitScale = when (button.shape) {
-                Shape.SHOULDER -> 1.85f
-                Shape.PILL -> 1.72f
-                else -> 1.55f
+            val ratio = buttonHitRatio(x, y, button)
+            val maxRatio = when (button.shape) {
+                Shape.SHOULDER -> 1.32f
+                Shape.PILL -> 1.38f
+                else -> 1.50f
             }
-            if (distance <= button.radius * hitScale && distance < bestDistance) {
+            if (ratio <= maxRatio && ratio < bestRatio) {
                 best = button
-                bestDistance = distance
+                bestRatio = ratio
             }
         }
         return best
     }
 
+    private fun buttonHitRatio(x: Float, y: Float, button: ButtonRegion): Float = when (button.shape) {
+        Shape.SHOULDER -> maxOf(
+            abs(x - button.x) / (button.radius * SHOULDER_HALF_W).coerceAtLeast(1f),
+            abs(y - button.y) / (button.radius * SHOULDER_HALF_H).coerceAtLeast(1f)
+        )
+        Shape.PILL -> maxOf(
+            abs(x - button.x) / (button.radius * PILL_HALF_W).coerceAtLeast(1f),
+            abs(y - button.y) / (button.radius * PILL_HALF_H).coerceAtLeast(1f)
+        )
+        else -> hypot(x - button.x, y - button.y) / button.radius.coerceAtLeast(1f)
+    }
+
     private fun updateStick(stick: Stick, x: Float, y: Float) {
         val dx = (x - stick.centerX) / stick.radius.coerceAtLeast(1f)
         val dy = (y - stick.centerY) / stick.radius.coerceAtLeast(1f)
-        val magnitude = hypot(dx, dy).coerceAtMost(1f)
-        if (magnitude <= config.analogDeadzone) {
+        val rawMagnitude = hypot(dx, dy)
+        val clampedMagnitude = rawMagnitude.coerceAtMost(1f)
+        if (clampedMagnitude <= config.analogDeadzone || rawMagnitude < 0.0001f) {
             setStick(stick, 0f, 0f)
             return
         }
-        var normalized = ((magnitude - config.analogDeadzone) / (1f - config.analogDeadzone)).coerceIn(0f, 1f)
+        var normalized = ((clampedMagnitude - config.analogDeadzone) / (1f - config.analogDeadzone)).coerceIn(0f, 1f)
         if (config.precisionAnalog) {
             // Preserve full throw while slowing the first half of the stick.
             // Camera/steering fine-control is noticeably easier than the old
@@ -430,7 +480,8 @@ class PS2GamepadOverlayView(
             normalized *= 0.68f + 0.32f * normalized
         }
         normalized = (normalized * config.analogSensitivity).coerceIn(0f, 1f)
-        val inv = if (magnitude > 0.0001f) normalized / magnitude else 0f
+        // Divide by rawMagnitude so diagonal output stays <= 1.0 even past the rim.
+        val inv = normalized / rawMagnitude
         setStick(stick, (dx * inv).coerceIn(-1f, 1f), (dy * inv).coerceIn(-1f, 1f))
     }
 
@@ -553,17 +604,17 @@ class PS2GamepadOverlayView(
         var best: String? = null
         var distanceBest = Float.MAX_VALUE
         for (stick in arrayOf(leftStick, rightStick)) {
-            val distance = hypot(x - stick.centerX, y - stick.centerY)
-            if (distance <= stick.radius * 1.55f && distance < distanceBest) {
+            val ratio = hypot(x - stick.centerX, y - stick.centerY) / stick.radius.coerceAtLeast(1f)
+            if (ratio <= 1.55f && ratio < distanceBest) {
                 best = stick.key
-                distanceBest = distance
+                distanceBest = ratio
             }
         }
         for (button in buttons) {
-            val distance = hypot(x - button.x, y - button.y)
-            if (distance <= button.radius * 1.75f && distance < distanceBest) {
+            val ratio = buttonHitRatio(x, y, button)
+            if (ratio <= 1.55f && ratio < distanceBest) {
                 best = button.key
-                distanceBest = distance
+                distanceBest = ratio
             }
         }
         return best
@@ -641,6 +692,10 @@ class PS2GamepadOverlayView(
         private const val NO_BUTTON = -1
         private const val LEFT_STICK_KEY = "left_stick"
         private const val RIGHT_STICK_KEY = "right_stick"
+        private const val SHOULDER_HALF_W = 1.62f
+        private const val SHOULDER_HALF_H = 0.68f
+        private const val PILL_HALF_W = 1.38f
+        private const val PILL_HALF_H = 0.58f
         private const val ACCENT_PINK = 1
         private const val ACCENT_GREEN = 2
         private const val ACCENT_RED = 3

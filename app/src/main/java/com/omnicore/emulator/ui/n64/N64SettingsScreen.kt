@@ -1,8 +1,6 @@
 package com.omnicore.emulator.ui.n64
 
 import android.content.Context
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,8 +36,6 @@ import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.ui.components.SystemSettingsTabs
 import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.ToggleRow
-import com.omnicore.emulator.ui.components.TouchControlsPreview
-import com.omnicore.emulator.ui.touch.TouchEditorActivity
 import com.omnicore.emulator.ui.theme.systemAccent
 
 @Composable
@@ -67,11 +63,6 @@ fun N64SettingsScreen(onBack: () -> Unit) {
     }
 
     val accent = systemAccent(ConsoleSystem.NINTENDO_64)
-    val touchEditor = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        input = N64InputSettings.resolve(context)
-    }
 
     SettingsPage(
         title = "Nintendo 64",
@@ -218,13 +209,8 @@ fun N64SettingsScreen(onBack: () -> Unit) {
             else -> {
                 item {
                     SettingsSection("Controles touch", accent) {
-                    TouchControlsPreview(
-                        accent = accent,
-                        onEditFullscreen = {
-                            touchEditor.launch(
-                                TouchEditorActivity.intent(context, ConsoleSystem.NINTENDO_64)
-                            )
-                        }
+                    SectionNote(
+                        "Para reposicionar ou redimensionar os controles, abra um jogo e toque em ⋮ → Editar controles."
                     )
                     PercentSlider(
                         title = "Opacidade geral",

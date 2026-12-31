@@ -1,7 +1,5 @@
 package com.omnicore.emulator.ui.psp
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
@@ -30,8 +28,6 @@ import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.ui.components.SystemSettingsTabs
 import com.omnicore.emulator.ui.components.ToggleRow
-import com.omnicore.emulator.ui.components.TouchControlsPreview
-import com.omnicore.emulator.ui.touch.TouchEditorActivity
 import com.omnicore.emulator.ui.theme.systemAccent
 
 /**
@@ -53,7 +49,6 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
     var sensitivity by remember { mutableIntStateOf(PSPSettings.analogSensitivity(context)) }
     var vibration by remember { mutableIntStateOf(PSPSettings.vibrationIntensity(context)) }
     var smartOpacity by remember { mutableStateOf(PSPSettings.smartOpacity(context)) }
-    var floating by remember { mutableStateOf(PSPSettings.analogFloating(context)) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     fun saveCustom(next: PSPSettings.Config) {
@@ -62,12 +57,6 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
     }
 
     val accent = systemAccent(ConsoleSystem.PSP)
-    val touchEditor = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        opacity = PSPSettings.controlOpacity(context)
-        size = PSPSettings.controlSize(context)
-    }
 
     SettingsPage(
         title = "PlayStation Portable",
@@ -233,13 +222,8 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
             else -> {
                 item {
                     SettingsSection("Controles touch", accent) {
-                    TouchControlsPreview(
-                        accent = accent,
-                        onEditFullscreen = {
-                            touchEditor.launch(
-                                TouchEditorActivity.intent(context, ConsoleSystem.PSP)
-                            )
-                        }
+                    SectionNote(
+                        "Para reposicionar ou redimensionar os controles, abra um jogo e toque em ⋮ → Editar controles."
                     )
                     PercentSlider("Opacidade geral", opacity, 20, 100, 4, accent) {
                         opacity = it
@@ -262,15 +246,9 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                         sensitivity = it
                         PSPSettings.saveAnalogSensitivity(context, it)
                     }
-                    ToggleRow(
-                        "Analógico flutuante",
-                        "Nasce onde o polegar toca e segue o dedo. Desligado = fixo na posição do layout.",
-                        floating,
-                        accent = accent
-                    ) {
-                        floating = it
-                        PSPSettings.saveAnalogFloating(context, it)
-                    }
+                    SectionNote(
+                        "Analógico sempre fixo na posição salva do layout (modo flutuante desativado)."
+                    )
                     }
                 }
 

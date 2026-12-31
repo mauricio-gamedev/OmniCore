@@ -29,12 +29,13 @@ import com.omnicore.emulator.settings.InputSettings
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
-import kotlin.math.sqrt
 
 /**
- * PS1 touch overlay. With [previewMode] it renders/edits the global
- * layout (no per-game profile) for the settings preview; in game it
- * keeps the per-game profile exactly as before.
+ * PS1 touch overlay (Alpha 16 ergonomic & visual refresh). Fixed analog
+ * stick (zero floating), dp-aware >=48dp comfortable targets at standard
+ * scale, wide rounded-rectangle L1/L2/R1/R2 shoulders, minimalist
+ * translucent styling readable on light and dark scenes, and preserved
+ * per-game InputSettings keys so existing saved layouts stay compatible.
  */
 class GamepadOverlayView(
     context: Context,
@@ -61,19 +62,29 @@ class GamepadOverlayView(
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(235, 238, 255)
         style = Paint.Style.STROKE
-        strokeWidth = 1.45f * resources.displayMetrics.density
+        strokeWidth = 1.3f * resources.displayMetrics.density
+    }
+    private val edgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(120, 0, 0, 0)
+        style = Paint.Style.STROKE
+        strokeWidth = 0.9f * resources.displayMetrics.density
     }
     private val analogBasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(190, 185, 255)
+        color = Color.rgb(14, 18, 28)
         style = Paint.Style.FILL
     }
     private val analogRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(205, 200, 255)
+        color = Color.rgb(232, 238, 255)
         style = Paint.Style.STROKE
-        strokeWidth = 1.7f * resources.displayMetrics.density
+        strokeWidth = 1.4f * resources.displayMetrics.density
+    }
+    private val analogGuidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(220, 230, 255)
+        style = Paint.Style.STROKE
+        strokeWidth = 0.95f * resources.displayMetrics.density
     }
     private val analogKnobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(225, 222, 255)
+        color = Color.rgb(236, 240, 255)
         style = Paint.Style.FILL
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -197,20 +208,21 @@ class GamepadOverlayView(
             InputSettings.OverlayPreset.TABLET -> 1.05f
         }
         val scale = config.touchScale * presetScale
-        val r = base * 0.060f * scale
-        val small = base * 0.046f * scale
-        val dpadR = base * 0.047f * scale
+        val density = resources.displayMetrics.density
+        val r = maxOf(base * 0.062f, 25f * density) * scale
+        val small = maxOf(base * 0.048f, 20f * density) * scale
+        val dpadR = maxOf(base * 0.049f, 20f * density) * scale
         val defaults = presetPositions(config.overlayPreset)
 
         fun xy(key: String, fallbackX: Float, fallbackY: Float): Pair<Float, Float> =
             defaults[key] ?: (fallbackX to fallbackY)
 
-        val analogDefault = xy("analog", 0.145f, 0.73f)
+        val analogDefault = xy("analog", 0.125f, 0.74f)
         val analog = InputSettings.resolveControlPosition(context, "analog", analogDefault.first, analogDefault.second, layoutKey)
         analogCx = w * analog.x
         analogCy = h * analog.y
         val analogScale = InputSettings.resolveControlScale(context, "analog", layoutKey)
-        analogRadius = base * 0.105f * scale * analogScale
+        analogRadius = maxOf(base * 0.108f, 44f * density) * scale * analogScale
         if (analogPointerId == -1) {
             analogKnobX = analogCx
             analogKnobY = analogCy
@@ -224,20 +236,20 @@ class GamepadOverlayView(
         }
 
         regions = listOf(
-            make("dpad_up", 4, "▲", 0.315f, 0.638f, dpadR),
-            make("dpad_down", 5, "▼", 0.315f, 0.802f, dpadR),
-            make("dpad_left", 6, "◀", 0.233f, 0.72f, dpadR),
-            make("dpad_right", 7, "▶", 0.397f, 0.72f, dpadR),
-            make("triangle", 9, "△", 0.845f, 0.55f, r),
-            make("cross", 0, "×", 0.845f, 0.83f, r),
-            make("square", 1, "□", 0.775f, 0.69f, r),
-            make("circle", 8, "○", 0.915f, 0.69f, r),
-            make("select", 2, "SELECT", 0.465f, 0.84f, small, wide = true),
-            make("start", 3, "START", 0.565f, 0.84f, small, wide = true),
-            make("l1", 10, "L1", 0.095f, 0.13f, small, wide = true),
-            make("l2", 12, "L2", 0.215f, 0.13f, small, wide = true),
-            make("r2", 13, "R2", 0.785f, 0.13f, small, wide = true),
-            make("r1", 11, "R1", 0.905f, 0.13f, small, wide = true)
+            make("dpad_up", 4, "▲", 0.315f, 0.625f, dpadR),
+            make("dpad_down", 5, "▼", 0.315f, 0.855f, dpadR),
+            make("dpad_left", 6, "◀", 0.260f, 0.740f, dpadR),
+            make("dpad_right", 7, "▶", 0.370f, 0.740f, dpadR),
+            make("triangle", 9, "△", 0.850f, 0.565f, r),
+            make("cross", 0, "×", 0.850f, 0.845f, r),
+            make("square", 1, "□", 0.782f, 0.705f, r),
+            make("circle", 8, "○", 0.918f, 0.705f, r),
+            make("select", 2, "SELECT", 0.435f, 0.900f, small * 0.94f, wide = true),
+            make("start", 3, "START", 0.565f, 0.900f, small * 0.94f, wide = true),
+            make("l1", 10, "L1", 0.105f, 0.115f, small * 1.04f, wide = true),
+            make("l2", 12, "L2", 0.245f, 0.115f, small * 1.04f, wide = true),
+            make("r2", 13, "R2", 0.755f, 0.115f, small * 1.04f, wide = true),
+            make("r1", 11, "R1", 0.895f, 0.115f, small * 1.04f, wide = true)
         )
     }
 
@@ -295,15 +307,24 @@ class GamepadOverlayView(
         val now = SystemClock.uptimeMillis()
         val idleFactor = if (config.cleanOverlay && config.dynamicOpacity && now > activeUntilMs && committedButtons.isEmpty()) 0.46f else 1f
         val opacity = (config.touchOpacity * idleFactor).coerceIn(0.12f, 1f)
-        analogBasePaint.alpha = scaledAlpha(58, opacity)
-        analogRingPaint.alpha = scaledAlpha(130, opacity)
-        analogKnobPaint.alpha = scaledAlpha(if (analogPointerId == -1) 120 else 190, opacity)
-        strokePaint.alpha = scaledAlpha(135, opacity)
+        val analogHeld = analogPointerId != -1
+        analogBasePaint.alpha = scaledAlpha(96, opacity)
+        analogRingPaint.alpha = scaledAlpha(if (analogHeld) 235 else 185, opacity)
+        analogGuidePaint.alpha = scaledAlpha(74, opacity)
+        edgeStrokePaint.alpha = scaledAlpha(110, opacity)
+        strokePaint.alpha = scaledAlpha(195, opacity)
         textPaint.alpha = scaledAlpha(240, opacity)
 
         canvas.drawCircle(analogCx, analogCy, analogRadius, analogBasePaint)
+        canvas.drawCircle(analogCx, analogCy, analogRadius + resources.displayMetrics.density * 0.6f, edgeStrokePaint)
         canvas.drawCircle(analogCx, analogCy, analogRadius, analogRingPaint)
-        canvas.drawCircle(analogKnobX, analogKnobY, analogRadius * 0.42f, analogKnobPaint)
+        canvas.drawCircle(analogCx, analogCy, analogRadius * 0.11f, analogGuidePaint)
+        canvas.drawCircle(analogCx, analogCy, analogRadius * 0.60f, analogGuidePaint)
+        analogKnobPaint.alpha = scaledAlpha(125, opacity)
+        canvas.drawCircle(analogCx, analogCy, analogRadius * 0.06f, analogKnobPaint)
+        analogKnobPaint.alpha = scaledAlpha(if (analogHeld) 215 else 155, opacity)
+        canvas.drawCircle(analogKnobX, analogKnobY, analogRadius * 0.36f, analogKnobPaint)
+        canvas.drawCircle(analogKnobX, analogKnobY, analogRadius * 0.36f, analogRingPaint)
         if (config.showLabels || editMode || analogPointerId != -1) {
             textPaint.textSize = min(width, height) * 0.022f * config.touchScale
             canvas.drawText("L", analogCx, analogCy - analogRadius - textPaint.textSize * 0.25f, textPaint)
@@ -313,19 +334,33 @@ class GamepadOverlayView(
         regions.forEach { region ->
             if (!isRegionVisible(region)) return@forEach
             val active = region.id in committedButtons
-            val alpha = scaledAlpha(if (active) 165 else 54, if (active) config.touchOpacity else opacity)
-            fillPaint.color = Color.argb(alpha, if (active) 218 else 235, if (active) 214 else 238, 255)
-            if (region.wide) {
-                val halfW = region.radius * 1.55f
-                val halfH = region.radius * 0.68f
-                scratchRect.set(region.cx - halfW, region.cy - halfH, region.cx + halfW, region.cy + halfH)
-                canvas.drawRoundRect(scratchRect, halfH, halfH, fillPaint)
-                canvas.drawRoundRect(scratchRect, halfH, halfH, strokePaint)
+            val drawRadius = region.radius * if (active) 1.06f else 1f
+            val drawOpacity = if (active) config.touchOpacity else opacity
+            fillPaint.color = if (active) {
+                Color.argb(scaledAlpha(196, drawOpacity), 124, 112, 245)
             } else {
-                canvas.drawCircle(region.cx, region.cy, region.radius, fillPaint)
-                canvas.drawCircle(region.cx, region.cy, region.radius, strokePaint)
+                Color.argb(scaledAlpha(112, drawOpacity), 14, 18, 28)
+            }
+            strokePaint.color = if (active) {
+                Color.argb(scaledAlpha(252, drawOpacity), 255, 255, 255)
+            } else {
+                Color.argb(scaledAlpha(205, drawOpacity), 235, 240, 255)
+            }
+            if (region.wide) {
+                val isShoulder = region.id in 10..13
+                val halfW = drawRadius * if (isShoulder) 1.58f else 1.40f
+                val halfH = drawRadius * if (isShoulder) 0.68f else 0.56f
+                val cr = if (isShoulder) drawRadius * 0.30f else halfH
+                scratchRect.set(region.cx - halfW, region.cy - halfH, region.cx + halfW, region.cy + halfH)
+                canvas.drawRoundRect(scratchRect, cr, cr, fillPaint)
+                canvas.drawRoundRect(scratchRect, cr, cr, strokePaint)
+            } else {
+                canvas.drawCircle(region.cx, region.cy, drawRadius, fillPaint)
+                canvas.drawCircle(region.cx, region.cy, drawRadius + resources.displayMetrics.density * 0.6f, edgeStrokePaint)
+                canvas.drawCircle(region.cx, region.cy, drawRadius, strokePaint)
             }
             if (config.showLabels || editMode || active) {
+                textPaint.alpha = scaledAlpha(if (active) 255 else 242, drawOpacity)
                 val baseline = region.cy - (textPaint.ascent() + textPaint.descent()) / 2f
                 canvas.drawText(region.label, region.cx, baseline, textPaint)
             }
@@ -348,14 +383,22 @@ class GamepadOverlayView(
         val panel = quickMenuPanelRect()
         chromePaint.alpha = 238
         canvas.drawRoundRect(panel, min(width, height) * 0.025f, min(width, height) * 0.025f, chromePaint)
-        val labels = arrayOf("SALVAR", "CARREGAR", "STATUS", "EDITAR", "VISUAL", "LAYOUT", "CHEATS", "DISCO", "SAIR")
-        textPaint.textSize = min(width, height) * 0.018f
+        val labels = arrayOf("SALVAR", "CARREGAR", "STATUS", "EDITAR CONTROLES", "VISUAL", "LAYOUT", "CHEATS", "DISCO", "SAIR")
+        val base = min(width, height)
         labels.forEachIndexed { index, label ->
             val rect = quickMenuItemRect(index)
-            fillPaint.color = Color.argb(if (index == 6) 130 else 80, 120, 105, 225)
+            val disabled = index == 3 && !editModeAllowed
+            fillPaint.color = when {
+                disabled -> Color.argb(46, 95, 100, 120)
+                index == 6 -> Color.argb(130, 120, 105, 225)
+                else -> Color.argb(80, 120, 105, 225)
+            }
             canvas.drawRoundRect(rect, rect.height() * 0.24f, rect.height() * 0.24f, fillPaint)
+            textPaint.textSize = if (label.length > 10) base * 0.014f else base * 0.018f
+            textPaint.alpha = if (disabled) 128 else 245
             canvas.drawText(label, rect.centerX(), textBaseline(rect.centerY()), textPaint)
         }
+        textPaint.alpha = 245
         textPaint.textSize = min(width, height) * 0.014f
         canvas.drawText("4 dedos: ocultar/mostrar overlay", panel.centerX(), panel.bottom - min(width, height) * 0.018f, textPaint)
     }
@@ -556,7 +599,13 @@ class GamepadOverlayView(
             0 -> { NativeBridge.saveState(0); showToast("Save state solicitado") }
             1 -> { NativeBridge.loadState(0); showToast("Carregando save state") }
             2 -> showStatusDialog()
-            3 -> setEditMode(true)
+            3 -> {
+                if (!editModeAllowed) {
+                    showToast("Aguarde o jogo iniciar para editar os controles.")
+                } else {
+                    setEditMode(true)
+                }
+            }
             4 -> showVisualDialog()
             5 -> showLayoutDialog()
             6 -> showCheatDialog()
@@ -658,17 +707,31 @@ class GamepadOverlayView(
 
     /** Alpha 12: fullscreen editor closes when CONCLUIR is tapped. */
     var onEditFinished: (() -> Unit)? = null
+    /** Notifies the hosting Activity when in-game edit mode toggles so physical inputs can be released. */
+    var onEditModeChanged: ((Boolean) -> Unit)? = null
+    private var editModeAllowed: Boolean = true
+
+    fun setEditModeAllowed(allowed: Boolean) {
+        editModeAllowed = allowed
+        scheduleRedraw()
+    }
 
     fun toggleEditMode() = setEditMode(!editMode)
     fun isEditing(): Boolean = editMode
 
     fun setEditMode(enabled: Boolean) {
+        if (enabled && !editModeAllowed) {
+            showToast("Aguarde o jogo iniciar para editar os controles.")
+            return
+        }
+        val changed = editMode != enabled
         editMode = enabled
         menuVisible = false
         editPointerId = -1
         editTargetKey = null
         if (!enabled) selectedEditKey = null
         releaseAll()
+        if (changed) onEditModeChanged?.invoke(enabled)
         if (enabled) showToast("EDITAR: arraste controles; selecione um e use TAM − / TAM +")
         scheduleRedraw()
     }
@@ -984,9 +1047,12 @@ class GamepadOverlayView(
 
     private fun hitDistance(region: Region, x: Float, y: Float): Double {
         if (!region.wide) return hypot((x - region.cx).toDouble(), (y - region.cy).toDouble()) / region.radius.coerceAtLeast(1f)
-        val nx = abs(x - region.cx) / (region.radius * 1.75f).coerceAtLeast(1f)
-        val ny = abs(y - region.cy) / (region.radius * 0.92f).coerceAtLeast(1f)
-        return hypot(nx.toDouble(), ny.toDouble())
+        val isShoulder = region.id in 10..13
+        val halfW = region.radius * (if (isShoulder) 1.58f else 1.40f)
+        val halfH = region.radius * (if (isShoulder) 0.68f else 0.56f)
+        val nx = abs(x - region.cx) / halfW.coerceAtLeast(1f)
+        val ny = abs(y - region.cy) / halfH.coerceAtLeast(1f)
+        return maxOf(nx, ny).toDouble()
     }
 
     private fun moveEditTarget(x: Float, y: Float) {
@@ -1038,17 +1104,21 @@ class GamepadOverlayView(
 
     private fun updateAnalog(x: Float, y: Float) {
         if (analogRadius <= 0f) return
-        var dx = (x - analogCx) / analogRadius
-        var dy = (y - analogCy) / analogRadius
-        val magnitude = sqrt(dx * dx + dy * dy)
-        if (magnitude > 1f) { dx /= magnitude; dy /= magnitude }
+        val rawDx = (x - analogCx) / analogRadius
+        val rawDy = (y - analogCy) / analogRadius
+        val rawMagnitude = hypot(rawDx.toDouble(), rawDy.toDouble()).toFloat()
+        val clampedMagnitude = rawMagnitude.coerceAtMost(1f)
         val deadzone = 0.11f
-        if (magnitude < deadzone) {
-            dx = 0f; dy = 0f
-        } else if (magnitude > 0f) {
-            val remapped = ((magnitude - deadzone) / (1f - deadzone)).coerceIn(0f, 1f)
-            val remapScale = remapped / magnitude.coerceAtLeast(0.0001f)
-            dx *= remapScale; dy *= remapScale
+        val dx: Float
+        val dy: Float
+        if (clampedMagnitude <= deadzone || rawMagnitude < 0.0001f) {
+            dx = 0f
+            dy = 0f
+        } else {
+            val remapped = ((clampedMagnitude - deadzone) / (1f - deadzone)).coerceIn(0f, 1f)
+            val remapScale = remapped / rawMagnitude
+            dx = rawDx * remapScale
+            dy = rawDy * remapScale
         }
         analogKnobX = analogCx + dx * analogRadius * 0.72f
         analogKnobY = analogCy + dy * analogRadius * 0.72f
@@ -1122,8 +1192,9 @@ class GamepadOverlayView(
     }
 
     private fun contains(region: Region, x: Float, y: Float, hitScale: Float): Boolean = if (region.wide) {
-        val halfW = region.radius * 1.75f * hitScale
-        val halfH = region.radius * 0.92f * hitScale
+        val isShoulder = region.id in 10..13
+        val halfW = region.radius * (if (isShoulder) 1.58f else 1.40f) * hitScale
+        val halfH = region.radius * (if (isShoulder) 0.68f else 0.56f) * hitScale
         x in (region.cx - halfW)..(region.cx + halfW) && y in (region.cy - halfH)..(region.cy + halfH)
     } else {
         hypot((x - region.cx).toDouble(), (y - region.cy).toDouble()) <= region.radius * hitScale
@@ -1133,8 +1204,12 @@ class GamepadOverlayView(
         val next = regionPressed + analogDpadPressed
         if (next == committedButtons) return
         if (!previewMode) {
-            (committedButtons - next).forEach { NativeBridge.setButton(it, false) }
-            (next - committedButtons).forEach { NativeBridge.setButton(it, true) }
+            (committedButtons - next).forEach {
+                NativeBridge.setButton(it, false, NativeBridge.ButtonSource.VIRTUAL_TOUCH)
+            }
+            (next - committedButtons).forEach {
+                NativeBridge.setButton(it, true, NativeBridge.ButtonSource.VIRTUAL_TOUCH)
+            }
         }
         committedButtons = next
         scheduleRedraw()

@@ -37,6 +37,7 @@ public:
     bool start();
     void stop();
     bool running() const;
+    void setPaused(bool paused);
     void setButton(unsigned id, bool pressed);
     void setAnalog(unsigned stick, std::int16_t x, std::int16_t y);
     bool setModernTankIntent(std::int16_t x, std::int16_t y, bool active);

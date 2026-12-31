@@ -58,6 +58,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private var preparationThread: Thread? = null
     @Volatile private var destroyed = false
     private var started = false
+    private var activityResumed = false
     private var gamePath: String? = null
     private var gameKey: String = "game"
     private var gameTitle: String = "PlayStation"
@@ -73,6 +74,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private var physicalTankButtons: Set<Int> = emptySet()
     private var physicalTankGestureActive = false
     private var physicalTankLoopRunning = false
+    private val pressedPhysicalButtons = mutableSetOf<Int>()
+    private var physicalDpadProjected = false
     private val physicalTankRunnable = object : Runnable {
         override fun run() {
             if (!physicalTankLoopRunning) return
@@ -157,7 +160,21 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             Gravity.CENTER
         ))
 
-        controls = GamepadOverlayView(this)
+        controls = GamepadOverlayView(this).apply {
+            setEditModeAllowed(false)
+            onEditModeChanged = { editing ->
+                if (editing) {
+                    releasePhysicalInputs()
+                    if (started) NativeBridge.setPaused(true)
+                } else if (!activityResumed) {
+                    if (started) NativeBridge.setPaused(true)
+                } else if (started) {
+                    NativeBridge.setPaused(false)
+                } else if (::surfaceView.isInitialized && surfaceView.holder.surface.isValid) {
+                    tryStart(surfaceView.holder.surface)
+                }
+            }
+        }
         root.addView(controls, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -243,7 +260,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                     sessionDir = prepared.sessionDir
                     sessionPersistent = prepared.persistent
                     gamePath = prepared.path
-                    if (surfaceView.holder.surface.isValid) tryStart(surfaceView.holder.surface)
+                    if (activityResumed && surfaceView.holder.surface.isValid) tryStart(surfaceView.holder.surface)
                 }.onFailure { error ->
                     showFatalDialog("Falha ao preparar jogo (PS1)", error.message ?: "não consegui preparar o jogo")
                 }
@@ -603,7 +620,9 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun tryStart(surface: Surface) {
-        if (started || !surface.isValid) return
+        if (started || destroyed || !activityResumed || !surface.isValid ||
+            (::controls.isInitialized && controls.isEditing())
+        ) return
         val path = gamePath ?: return
         val ok = NativeBridge.startPs1(
             gamePath = path,
@@ -621,7 +640,11 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             dualShock = ps1Config.dualShock
         )
         started = ok
-        if (!ok) {
+        if (ok) {
+            if (::controls.isInitialized) controls.setEditModeAllowed(true)
+            NativeBridge.setPaused(!activityResumed || (::controls.isInitialized && controls.isEditing()))
+        } else {
+            if (::controls.isInitialized) controls.setEditModeAllowed(false)
             showFatalDialog("Falha ao iniciar PS1", "O runtime nativo recusou iniciar a sessão.")
         }
     }
@@ -632,12 +655,18 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         enterImmersiveMode()
         if (::surfaceView.isInitialized && surfaceView.holder.surface.isValid) tryStart(surfaceView.holder.surface)
+        if (started) {
+            NativeBridge.setPaused(::controls.isInitialized && controls.isEditing())
+        }
     }
 
     override fun onPause() {
-        stopPhysicalTankAssist(clearButtons = true)
+        activityResumed = false
+        if (started) NativeBridge.setPaused(true)
+        releasePhysicalInputs()
         stopSession()
         super.onPause()
     }
@@ -694,15 +723,43 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun stopSession() {
-        stopPhysicalTankAssist(clearButtons = true)
-        if (::controls.isInitialized) controls.releaseAll()
-        if (started) NativeBridge.stop()
+        releasePhysicalInputs()
+        if (::controls.isInitialized) {
+            controls.setEditModeAllowed(false)
+            controls.releaseAll()
+        }
+        if (started) {
+            NativeBridge.setPaused(true)
+            NativeBridge.stop()
+        }
         started = false
+    }
+
+    private fun releasePhysicalInputs() {
+        stopPhysicalTankAssist(clearButtons = true)
+        if (started) {
+            NativeBridge.setAnalog(0, 0f, 0f)
+            NativeBridge.setAnalog(1, 0f, 0f)
+            if (physicalDpadProjected) clearPhysicalDpad()
+            pressedPhysicalButtons.clear()
+            NativeBridge.clearButtonSources(
+                NativeBridge.ButtonSource.PHYSICAL_KEY or
+                    NativeBridge.ButtonSource.PHYSICAL_DPAD_PROJECTION or
+                    NativeBridge.ButtonSource.PHYSICAL_TANK_ASSIST
+            )
+        } else {
+            physicalDpadProjected = false
+            pressedPhysicalButtons.clear()
+        }
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         val isJoystick = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
         if (started && isJoystick && event.action == MotionEvent.ACTION_MOVE) {
+            if (::controls.isInitialized && controls.isEditing()) {
+                releasePhysicalInputs()
+                return super.onGenericMotionEvent(event)
+            }
             val input = InputSettings.resolveForGame(this, gameKey)
             val lx = normalizedAxis(event, MotionEvent.AXIS_X)
             val ly = normalizedAxis(event, MotionEvent.AXIS_Y)
@@ -764,24 +821,27 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     private fun applyPhysicalTankButtons(next: Set<Int>) {
         if (next == physicalTankButtons) return
-        (physicalTankButtons - next).forEach { NativeBridge.setButton(it, false) }
-        (next - physicalTankButtons).forEach { NativeBridge.setButton(it, true) }
+        (physicalTankButtons - next).forEach {
+            NativeBridge.setButton(it, false, NativeBridge.ButtonSource.PHYSICAL_TANK_ASSIST)
+        }
+        (next - physicalTankButtons).forEach {
+            NativeBridge.setButton(it, true, NativeBridge.ButtonSource.PHYSICAL_TANK_ASSIST)
+        }
         physicalTankButtons = next
     }
 
     private fun applyPhysicalDpadProjection(x: Float, y: Float) {
         val threshold = 0.42f
-        NativeBridge.setButton(4, y <= -threshold)
-        NativeBridge.setButton(5, y >= threshold)
-        NativeBridge.setButton(6, x <= -threshold)
-        NativeBridge.setButton(7, x >= threshold)
+        physicalDpadProjected = true
+        NativeBridge.setButton(4, y <= -threshold, NativeBridge.ButtonSource.PHYSICAL_DPAD_PROJECTION)
+        NativeBridge.setButton(5, y >= threshold, NativeBridge.ButtonSource.PHYSICAL_DPAD_PROJECTION)
+        NativeBridge.setButton(6, x <= -threshold, NativeBridge.ButtonSource.PHYSICAL_DPAD_PROJECTION)
+        NativeBridge.setButton(7, x >= threshold, NativeBridge.ButtonSource.PHYSICAL_DPAD_PROJECTION)
     }
 
     private fun clearPhysicalDpad() {
-        NativeBridge.setButton(4, false)
-        NativeBridge.setButton(5, false)
-        NativeBridge.setButton(6, false)
-        NativeBridge.setButton(7, false)
+        physicalDpadProjected = false
+        NativeBridge.clearButtonSources(NativeBridge.ButtonSource.PHYSICAL_DPAD_PROJECTION)
     }
 
     private fun normalizedAxis(event: MotionEvent, primary: Int, fallback: Int? = null): Float {
@@ -818,10 +878,22 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             else -> null
         }
         if (id != null && started) {
+            if (::controls.isInitialized && controls.isEditing()) {
+                if (event.action == KeyEvent.ACTION_UP && pressedPhysicalButtons.remove(id)) {
+                    NativeBridge.setButton(id, false, NativeBridge.ButtonSource.PHYSICAL_KEY)
+                }
+                return super.dispatchKeyEvent(event)
+            }
             if (id in 4..7 && event.action == KeyEvent.ACTION_DOWN) stopPhysicalTankAssist(clearButtons = true)
             when (event.action) {
-                KeyEvent.ACTION_DOWN -> NativeBridge.setButton(id, true)
-                KeyEvent.ACTION_UP -> NativeBridge.setButton(id, false)
+                KeyEvent.ACTION_DOWN -> {
+                    pressedPhysicalButtons.add(id)
+                    NativeBridge.setButton(id, true, NativeBridge.ButtonSource.PHYSICAL_KEY)
+                }
+                KeyEvent.ACTION_UP -> {
+                    pressedPhysicalButtons.remove(id)
+                    NativeBridge.setButton(id, false, NativeBridge.ButtonSource.PHYSICAL_KEY)
+                }
             }
             return true
         }

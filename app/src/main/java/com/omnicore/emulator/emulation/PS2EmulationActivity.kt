@@ -60,7 +60,9 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var pendingSurfaceRetry = false
     @Volatile private var fatalBootFailed = false
     @Volatile private var perfActive = false
+    @Volatile private var perfGeneration = 0L
     private val perfLock = Any()
+    private var perfSamplerRunnable: Runnable? = null
     private var errorDialog: AlertDialog? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var transientBootRetries = 0
@@ -75,16 +77,17 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     private var classicReady = false
     private var controlsVisible = true
-    private var manualPaused = false
+    @Volatile private var manualPaused = false
     private var showFps = false
     private var bootThread: Thread? = null
     private lateinit var perfThread: HandlerThread
     private lateinit var perfHandler: Handler
 
-    private val perfSampler = object : Runnable {
+    private fun createPerfSampler(generation: Long): Runnable = object : Runnable {
         override fun run() {
-            if (destroyed || !started || !perfActive) return
+            if (!canRunEmulation() || !perfActive || generation != perfGeneration) return
             val telemetry = backend.telemetry()
+            if (!canRunEmulation() || !perfActive || generation != perfGeneration) return
             PS2GameTuning.observe(
                 context = this@PS2EmulationActivity,
                 gameIdentity = gameIdentity(),
@@ -94,16 +97,18 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                 frameLimitRequested = ps2Config.frameLimit,
                 caps = capabilities
             )
-            if (showFps && !destroyed && perfActive) {
+            if (showFps && canRunEmulation() && perfActive && generation == perfGeneration) {
                 runOnUiThread {
-                    if (!destroyed && started && showFps) {
+                    if (canRunEmulation() && showFps && perfActive && generation == perfGeneration) {
                         fpsView.text = formatFpsOnly(telemetry.measuredFps)
                         fpsView.visibility = View.VISIBLE
                     }
                 }
             }
             synchronized(perfLock) {
-                if (!destroyed && started && perfActive && ::perfThread.isInitialized && perfThread.isAlive) {
+                if (canRunEmulation() && perfActive && generation == perfGeneration &&
+                    ::perfThread.isInitialized && perfThread.isAlive
+                ) {
                     perfHandler.postDelayed(this, PERF_SAMPLE_MS)
                 }
             }
@@ -251,9 +256,12 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             cancelPendingBootRetry()
             transientBootRetries = 0
             started = true
-            if (!manualPaused && !controls.isEditMode()) {
+            if (activityResumed && !manualPaused && !controls.isEditMode()) {
                 backend.resume()
                 startPerfSampler()
+            } else {
+                backend.pause()
+                stopPerfSampler()
             }
             return
         }
@@ -289,8 +297,10 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         mainHandler.removeCallbacks(retryBootRunnable)
         stopPerfSampler()
         controls.releaseAll()
-        backend.releaseAllInput()
-        if (started) backend.pause()
+        if (started) {
+            backend.releaseAllInput()
+            backend.pause()
+        }
         backend.attachSurface(null)
     }
 
@@ -340,10 +350,18 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                             bootedWhileDetached = true
                             backend.pause()
                             backend.attachSurface(null)
+                            stopPerfSampler()
                             return@runOnUiThread
                         }
                         started = true
-                        startPerfSampler()
+                        if (manualPaused || !activityResumed || controls.isEditMode()) {
+                            controls.releaseAll()
+                            backend.releaseAllInput()
+                            backend.pause()
+                            stopPerfSampler()
+                        } else {
+                            startPerfSampler()
+                        }
                     }
                     is PS2Backend.BootResult.Rejected -> {
                         if (isTransientSurfaceReason(result.reason) && handleTransientBootRetry()) {
@@ -412,7 +430,7 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                 menu.add(0, MENU_EDIT_SMALLER, 32, "Diminuir selecionado")
                 menu.add(0, MENU_EDIT_RESET, 33, "Restaurar layout")
             } else {
-                menu.add(0, MENU_EDIT_START, 30, "Editar controles touch")
+                menu.add(0, MENU_EDIT_START, 30, "Editar controles")
             }
             menu.add(0, MENU_CONTROLS, 40, if (controlsVisible) "Ocultar controles" else "Mostrar controles")
             menu.add(0, MENU_PERF, 50, "Desempenho agora")
@@ -438,9 +456,17 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                     item.itemId == MENU_PAUSE -> {
                         manualPaused = !manualPaused
                         controls.releaseAll()
-                        backend.releaseAllInput()
                         if (started) {
-                            if (manualPaused) backend.pause() else backend.resume()
+                            backend.releaseAllInput()
+                            if (manualPaused || !activityResumed || !surfaceValid || controls.isEditMode()) {
+                                backend.pause()
+                                stopPerfSampler()
+                            } else {
+                                backend.resume()
+                                startPerfSampler()
+                            }
+                        } else {
+                            stopPerfSampler()
                         }
                         true
                     }
@@ -448,13 +474,23 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                         controlsVisible = true
                         controls.visibility = View.VISIBLE
                         controls.setEditMode(true)
-                        if (started) backend.pause()
+                        controls.releaseAll()
+                        stopPerfSampler()
+                        if (started) {
+                            backend.releaseAllInput()
+                            backend.pause()
+                        }
                         Toast.makeText(this@PS2EmulationActivity, "Arraste os controles. Use ⋮ para tamanho e concluir.", Toast.LENGTH_LONG).show()
                         true
                     }
                     item.itemId == MENU_EDIT_DONE -> {
                         controls.setEditMode(false)
-                        if (started && !manualPaused) backend.resume()
+                        if (started && activityResumed && surfaceValid && !manualPaused) {
+                            backend.resume()
+                            startPerfSampler()
+                        } else {
+                            stopPerfSampler()
+                        }
                         Toast.makeText(this@PS2EmulationActivity, "Layout PS2 salvo.", Toast.LENGTH_SHORT).show()
                         true
                     }
@@ -475,9 +511,17 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
                         controlsVisible = !controlsVisible
                         controls.setEditMode(false)
                         controls.releaseAll()
-                        backend.releaseAllInput()
                         controls.visibility = if (controlsVisible) View.VISIBLE else View.GONE
-                        if (started && !manualPaused) backend.resume()
+                        if (started) {
+                            backend.releaseAllInput()
+                            if (activityResumed && surfaceValid && !manualPaused) {
+                                backend.resume()
+                                startPerfSampler()
+                            } else {
+                                backend.pause()
+                                stopPerfSampler()
+                            }
+                        }
                         true
                     }
                     item.itemId == MENU_PERF -> {
@@ -547,22 +591,37 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             .show()
     }
 
+    private fun canRunEmulation(): Boolean =
+        !destroyed && started && activityResumed && surfaceValid && !manualPaused &&
+            !(::controls.isInitialized && controls.isEditMode())
+
     private fun startPerfSampler(immediate: Boolean = false) {
         synchronized(perfLock) {
-            if (destroyed || !started || !::perfHandler.isInitialized || !::perfThread.isInitialized || !perfThread.isAlive) {
+            if (!canRunEmulation() || !::perfHandler.isInitialized || !::perfThread.isInitialized || !perfThread.isAlive) {
+                perfActive = false
+                perfGeneration++
+                perfSamplerRunnable?.let { if (::perfHandler.isInitialized) perfHandler.removeCallbacks(it) }
+                perfSamplerRunnable = null
                 return
             }
+            perfSamplerRunnable?.let { perfHandler.removeCallbacks(it) }
+            val gen = ++perfGeneration
+            val runnable = createPerfSampler(gen)
+            perfSamplerRunnable = runnable
             perfActive = true
-            perfHandler.removeCallbacks(perfSampler)
-            if (immediate) perfHandler.post(perfSampler)
-            else perfHandler.postDelayed(perfSampler, PERF_SAMPLE_MS)
+            if (immediate) perfHandler.post(runnable)
+            else perfHandler.postDelayed(runnable, PERF_SAMPLE_MS)
         }
     }
 
     private fun stopPerfSampler() {
         synchronized(perfLock) {
             perfActive = false
-            if (::perfHandler.isInitialized) perfHandler.removeCallbacks(perfSampler)
+            perfGeneration++
+            if (::perfHandler.isInitialized) {
+                perfSamplerRunnable?.let { perfHandler.removeCallbacks(it) }
+            }
+            perfSamplerRunnable = null
         }
     }
 
@@ -571,6 +630,9 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isGamepadSource(event.source)) {
+            if (!canRunEmulation()) {
+                return super.dispatchKeyEvent(event)
+            }
             val id = when (event.keyCode) {
                 KeyEvent.KEYCODE_BUTTON_A -> InputManagerConstants.BUTTON_CROSS
                 KeyEvent.KEYCODE_BUTTON_B -> InputManagerConstants.BUTTON_CIRCLE
@@ -600,6 +662,9 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_MOVE && isGamepadSource(event.source)) {
+            if (!canRunEmulation()) {
+                return super.onGenericMotionEvent(event)
+            }
             val left = shapePhysicalStick(
                 centeredAxisRaw(event, MotionEvent.AXIS_X),
                 centeredAxisRaw(event, MotionEvent.AXIS_Y)
@@ -664,9 +729,9 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
         mainHandler.removeCallbacks(retryBootRunnable)
         stopPerfSampler()
         if (::controls.isInitialized) controls.releaseAll()
-        if (::backend.isInitialized) {
+        if (::backend.isInitialized && started) {
             backend.releaseAllInput()
-            if (started) backend.pause()
+            backend.pause()
         }
         super.onPause()
     }
@@ -679,6 +744,18 @@ class PS2EmulationActivity : Activity(), SurfaceHolder.Callback {
             if (started && surfaceValid && !manualPaused && !controls.isEditMode()) {
                 backend.resume()
                 startPerfSampler()
+            } else if (bootedWhileDetached && !started && surfaceValid && !destroyed && !fatalBootFailed) {
+                bootedWhileDetached = false
+                cancelPendingBootRetry()
+                transientBootRetries = 0
+                started = true
+                if (!manualPaused && !controls.isEditMode()) {
+                    backend.resume()
+                    startPerfSampler()
+                } else {
+                    backend.pause()
+                    stopPerfSampler()
+                }
             } else if (pendingSurfaceRetry && surfaceValid && !booting && !started &&
                 !bootedWhileDetached && !fatalBootFailed
             ) {
