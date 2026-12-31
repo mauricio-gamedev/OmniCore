@@ -85,12 +85,12 @@ class TouchEditorActivity : ComponentActivity() {
                 finish()
                 return
             }
-            hideSystemBars()
             setContent {
                 OmniCoreTheme {
                     TouchEditorScreen(system = system, onClose = { finish() })
                 }
             }
+            hideSystemBars()
         } catch (t: Throwable) {
             recordAndShowError(this, systemExtra, t, finishOnDismiss = true)
         }
@@ -103,17 +103,40 @@ class TouchEditorActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     private fun hideSystemBars() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.apply {
-                hide(WindowInsets.Type.systemBars())
-                systemBarsBehavior =
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        try {
+            val decor = window.peekDecorView()
+            if (decor == null) {
+                Log.w(TAG, "Skipping hideSystemBars: DecorView not created yet (sdk=${Build.VERSION.SDK_INT})")
+                return
             }
-        } else {
-            window.decorView.systemUiVisibility =
-                View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            decor.post {
+                try {
+                    if (isDestroyed || isFinishing) return@post
+                    if (!decor.isAttachedToWindow) {
+                        Log.w(TAG, "Skipping hideSystemBars: DecorView not attached (sdk=${Build.VERSION.SDK_INT})")
+                        return@post
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val controller = decor.windowInsetsController ?: window.insetsController
+                        if (controller == null) {
+                            Log.w(TAG, "hideSystemBars: WindowInsetsController unavailable (sdk=${Build.VERSION.SDK_INT})")
+                        } else {
+                            controller.hide(WindowInsets.Type.systemBars())
+                            controller.systemBarsBehavior =
+                                WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        }
+                    } else {
+                        decor.systemUiVisibility =
+                            View.SYSTEM_UI_FLAG_FULLSCREEN or
+                                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to hide system bars (sdk=${Build.VERSION.SDK_INT})", t)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to schedule hideSystemBars (sdk=${Build.VERSION.SDK_INT})", t)
         }
     }
 

@@ -36,6 +36,14 @@ struct RuntimeConfig {
 
 class LibretroHost final {
 public:
+    enum class AttachState : int {
+        Idle = 0,
+        Pending = 1,
+        Attached = 2,
+        Failed = 3,
+        Detached = 4
+    };
+
     static LibretroHost& instance();
 
     bool hasCore();
@@ -43,7 +51,8 @@ public:
     // Every later call for this session carries the generation, so a late
     // stop/pause/request from a previous Activity can never kill or
     // disturb a newer session in the same :psp process.
-    std::uint64_t start(ANativeWindow* window, RuntimeConfig config);
+    std::uint64_t start(ANativeWindow* window, RuntimeConfig config,
+                        std::uint64_t initialSurfaceGeneration);
     // generation == 0 forces a stop (destructor/internal use only).
     void stop(std::uint64_t generation = 0);
     // Surface detach/reattach: opening the cheat.db file picker (or any
@@ -51,8 +60,11 @@ public:
     // core and EGL context survive; only the EGL window surface is
     // swapped, on the emulation thread between frames. Neither call
     // blocks waiting for the emulation thread.
-    bool attachSurface(ANativeWindow* window, std::uint64_t generation);
-    void detachSurface(std::uint64_t generation);
+    bool attachSurface(ANativeWindow* window, std::uint64_t generation,
+                       std::uint64_t surfaceGeneration);
+    void detachSurface(std::uint64_t generation, std::uint64_t surfaceGeneration);
+    // Returns "state|surfaceGeneration|eglError|detail" for the current session.
+    std::string attachStatus(std::uint64_t generation) const;
     void setPaused(bool paused, std::uint64_t generation = 0);
     void setButton(unsigned retroPadId, bool pressed);
     void setAnalog(float x, float y);
@@ -119,7 +131,7 @@ private:
     void resetApi();
     bool initEgl();
     bool initPresenter();
-    void presentFrame();
+    void presentFrame(EGLSurface targetSurface = EGL_NO_SURFACE);
     bool configureCoreFramebuffer(bool depth, bool stencil);
     void destroyPresenter();
     void destroyEgl();
@@ -174,9 +186,18 @@ private:
     EGLSurface pbufferSurface_ = EGL_NO_SURFACE;
     EGLContext eglContext_ = EGL_NO_CONTEXT;
     std::atomic<bool> surfaceAttached_{false};
-    std::mutex surfaceMutex_;
+    bool firstSwapConfirmed_ = false;
+    mutable std::mutex surfaceMutex_;
     ANativeWindow* pendingWindow_ = nullptr;
+    std::uint64_t pendingSurfaceGeneration_ = 0;
     bool detachPending_ = false;
+    std::uint64_t pendingDetachSurfaceGeneration_ = 0;
+    std::uint64_t initialSurfaceGeneration_ = 0;
+    std::uint64_t lastSurfaceGeneration_ = 0;
+    AttachState attachState_ = AttachState::Idle;
+    std::uint64_t attachResultSurfaceGeneration_ = 0;
+    EGLint lastAttachEglError_ = EGL_SUCCESS;
+    std::string lastAttachError_;
     GLuint coreFramebuffer_ = 0;
     GLuint coreTexture_ = 0;
     GLuint coreDepthBuffer_ = 0;

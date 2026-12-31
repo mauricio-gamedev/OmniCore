@@ -61,7 +61,8 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeStart(
     jstring systemDir,
     jstring saveDir,
     jint internalResolution,
-    jstring coreOptions) {
+    jstring coreOptions,
+    jlong surfaceGeneration) {
     if (!surface) return 0;
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
     if (!window) return 0;
@@ -74,7 +75,8 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeStart(
     config.coreOptions = parseCoreOptions(fromJString(env, coreOptions));
     const bool valid = !config.romPath.empty() && !config.systemDir.empty() && !config.saveDir.empty();
     const std::uint64_t generation = valid
-        ? omnicore::psp::LibretroHost::instance().start(window, std::move(config))
+        ? omnicore::psp::LibretroHost::instance().start(
+            window, std::move(config), static_cast<std::uint64_t>(surfaceGeneration))
         : 0;
     ANativeWindow_release(window);
     return static_cast<jlong>(generation);
@@ -90,21 +92,32 @@ Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeUpdateCoreOptions(
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeAttachSurface(
-    JNIEnv* env, jobject, jobject surface, jlong generation) {
+    JNIEnv* env, jobject, jobject surface, jlong generation, jlong surfaceGeneration) {
     if (!surface) return JNI_FALSE;
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
     if (!window) return JNI_FALSE;
     const bool queued = omnicore::psp::LibretroHost::instance().attachSurface(
-        window, static_cast<std::uint64_t>(generation));
+        window,
+        static_cast<std::uint64_t>(generation),
+        static_cast<std::uint64_t>(surfaceGeneration));
     ANativeWindow_release(window);
     return queued ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeAttachStatus(
+    JNIEnv* env, jobject, jlong generation) {
+    const std::string status = omnicore::psp::LibretroHost::instance().attachStatus(
+        static_cast<std::uint64_t>(generation));
+    return env->NewStringUTF(status.c_str());
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_omnicore_emulator_core_psp_PSPNativeBridge_nativeDetachSurface(
-    JNIEnv*, jobject, jlong generation) {
+    JNIEnv*, jobject, jlong generation, jlong surfaceGeneration) {
     omnicore::psp::LibretroHost::instance().detachSurface(
-        static_cast<std::uint64_t>(generation));
+        static_cast<std::uint64_t>(generation),
+        static_cast<std::uint64_t>(surfaceGeneration));
 }
 
 extern "C" JNIEXPORT jstring JNICALL

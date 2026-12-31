@@ -5,7 +5,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -27,7 +26,6 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -50,9 +48,7 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var root: FrameLayout
     private lateinit var surfaceView: SurfaceView
     private lateinit var controls: GamepadOverlayView
-    private lateinit var statusView: TextView
     private lateinit var fpsView: TextView
-    private lateinit var presetView: TextView
     private var errorDialog: AlertDialog? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -103,10 +99,8 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 if (text.isNotBlank()) {
                     if (text != lastRuntimeMessage) {
                         lastRuntimeMessage = text
-                        if (text.startsWith("BOOT E") || text.startsWith("RUNTIME E")) {
+                        if (text.startsWith("BOOT E") || (text.startsWith("RUNTIME E") && !text.startsWith("RUNTIME E12"))) {
                             showFatalDialog("Erro PS1", text)
-                        } else if (text.startsWith("RUNTIME W")) {
-                            Toast.makeText(this@EmulationActivity, text, Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -169,22 +163,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        statusView = TextView(this).apply {
-            text = ""
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            setBackgroundColor(Color.argb(190, 14, 15, 28))
-            maxLines = 3
-            visibility = View.GONE
-        }
-        root.addView(statusView, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        ).apply { topMargin = dp(10) })
-
         fpsView = TextView(this).apply {
             tag = "omnicore_fps"
             text = "-- FPS"
@@ -205,42 +183,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             Gravity.TOP or Gravity.START
         ).apply { topMargin = dp(8); leftMargin = dp(8) })
 
-        presetView = TextView(this).apply {
-            val inputMode = InputSettings.resolveForGame(this@EmulationActivity, gameKey).analogMode.label
-            text = "${ps1Config.preset.label} • ${if (ps1Config.dualShock) "DualShock" else "Digital"} • $inputMode • $biosLabel"
-            setTextColor(Color.argb(210, 226, 224, 255))
-            textSize = 10f
-            setPadding(dp(9), dp(5), dp(9), dp(5))
-            setBackgroundColor(Color.argb(120, 35, 32, 65))
-        }
-        root.addView(presetView, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        ).apply { bottomMargin = dp(8) })
-
-        val save = actionButton("SALVAR") { NativeBridge.saveState(0); showTransientStatus("Solicitando save state…") }
-        root.addView(save, FrameLayout.LayoutParams(dp(88), dp(38), Gravity.TOP or Gravity.LEFT).apply {
-            leftMargin = dp(10); topMargin = dp(10)
-        })
-
-        val load = actionButton("CARREGAR") { NativeBridge.loadState(0); showTransientStatus("Carregando save state…") }
-        root.addView(load, FrameLayout.LayoutParams(dp(104), dp(38), Gravity.TOP or Gravity.LEFT).apply {
-            leftMargin = dp(104); topMargin = dp(10)
-        })
-
-        val diag = actionButton("STATUS") {
-            Toast.makeText(this, NativeBridge.lastMessage().ifBlank { "PS1 ativo" }, Toast.LENGTH_LONG).show()
-        }
-        root.addView(diag, FrameLayout.LayoutParams(dp(88), dp(38), Gravity.TOP or Gravity.RIGHT).apply {
-            rightMargin = dp(98); topMargin = dp(10)
-        })
-
-        val exit = actionButton("SAIR") { finish() }
-        root.addView(exit, FrameLayout.LayoutParams(dp(80), dp(38), Gravity.TOP or Gravity.RIGHT).apply {
-            rightMargin = dp(10); topMargin = dp(10)
-        })
-
         root.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
             val width = right - left
             val height = bottom - top
@@ -260,10 +202,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun showTransientStatus(text: String) {
-        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
-    }
-
     private fun showFatalDialog(title: String, message: String) {
         if (destroyed || isFinishing) return
         errorDialog?.dismiss()
@@ -277,18 +215,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
     private fun extractFpsLabel(message: String): String? {
         val match = FPS_PAIR_REGEX.find(message) ?: FPS_REGEX.find(message) ?: return null
         return "${match.groupValues[1].replace(',', '.')} FPS"
-    }
-
-    private fun actionButton(label: String, action: () -> Unit): Button = Button(this).apply {
-        text = label
-        textSize = 9f
-        minWidth = 0
-        minHeight = 0
-        setPadding(dp(6), 0, dp(6), 0)
-        setTextColor(Color.WHITE)
-        backgroundTintList = ColorStateList.valueOf(Color.argb(150, 28, 28, 48))
-        alpha = 0.88f
-        setOnClickListener { action() }
     }
 
     private data class PreparedContent(
@@ -342,7 +268,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
         val dir = freshSessionDir()
         val descriptors = mutableListOf<ParcelFileDescriptor>()
         return try {
-            statusView.post { statusView.text = "PREP 2/3 • preparando acesso ao arquivo…" }
             val target = File(dir, "game.$extension")
             stageDocument(uri, target, descriptors)
             ensurePreparationActive()
@@ -387,13 +312,11 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             }.getOrDefault(false)
 
             if (cacheValid) {
-                statusView.post { statusView.text = "PREP 2/3 • cache CUE/BIN validado — início rápido" }
                 return PreparedContent(localCue.absolutePath, emptyList(), dir, persistent = true)
             }
 
             runCatching { dir.deleteRecursively() }
             require(dir.mkdirs() || dir.isDirectory) { "Não consegui criar o cache persistente do jogo." }
-            statusView.post { statusView.text = "PREP 2/3 • preparando ${references.size} faixa(s) pela primeira vez…" }
 
             val resolvedNames = mutableMapOf<String, String>()
             requiredTracks.forEachIndexed { index, source ->
@@ -443,7 +366,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
             val image = mediaSet.companions.firstOrNull { it.extension == "img" }
                 ?: error("O CCD precisa do arquivo IMG correspondente.")
 
-            statusView.post { statusView.text = "PREP 2/3 • preparando CCD/IMG${if (mediaSet.companions.any { it.extension == "sub" }) "/SUB" else ""}…" }
             val staged = (listOf(mediaSet.primary, image) + mediaSet.companions.filter { it.extension in setOf("sub", "sbi") })
                 .distinctBy { it.uri.toString() }
             staged.forEach { source ->
@@ -478,10 +400,6 @@ class EmulationActivity : Activity(), SurfaceHolder.Callback {
                 ?: SafGameSource.metadata(this, m3uUri)
             val plan = Ps1PlaylistMedia.plan(this, playlist, sources).getOrThrow()
             val localM3u = File(dir, "game.m3u")
-
-            statusView.post {
-                statusView.text = "PREP 2/3 • vinculando ${plan.manifest.discs.size} discos sem duplicar armazenamento…"
-            }
 
             val payload = plan.stagingDocuments.filterNot { it.uri.toString() == m3uUri.toString() }
             val duplicateNames = payload.groupBy { safeFileName(it.name).lowercase() }

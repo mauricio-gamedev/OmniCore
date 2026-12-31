@@ -18,11 +18,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.omnicore.emulator.model.ConsoleSystem
-import com.omnicore.emulator.emulation.GamepadOverlayView
 import com.omnicore.emulator.settings.InputSettings
 import com.omnicore.emulator.settings.Ps1Settings
 import com.omnicore.emulator.storage.Ps1Files
 import com.omnicore.emulator.ui.components.ChoiceRow
+import com.omnicore.emulator.ui.components.CollapsibleSettingsSection
 import com.omnicore.emulator.ui.components.SectionNote
 import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
@@ -61,7 +61,6 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
         mutableStateOf(InputSettings.resolve(context).showPerformanceHud)
     }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var previewRefresh by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         biosCount = withContext(Dispatchers.IO) { Ps1Files.biosFiles(context).size }
@@ -95,7 +94,6 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
     ) {
         touchOpacity = (InputSettings.resolve(context).touchOpacity * 100).toInt()
         touchScale = (InputSettings.resolve(context).touchScale * 100).toInt()
-        previewRefresh++
     }
 
     SettingsPage(
@@ -247,9 +245,6 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
                     SettingsSection("Controles touch", accent) {
                         TouchControlsPreview(
                             accent = accent,
-                            refreshKey = touchOpacity to touchScale,
-                            refreshTrigger = previewRefresh,
-                            factory = { ctx -> GamepadOverlayView(ctx, previewMode = true) },
                             onEditFullscreen = {
                                 touchEditor.launch(
                                     TouchEditorActivity.intent(context, ConsoleSystem.PLAYSTATION_1)
@@ -264,6 +259,10 @@ fun PS1SettingsScreen(onBack: () -> Unit) {
                             touchScale = it
                             InputSettings.saveTouchScale(context, it / 100f)
                         }
+                    }
+                }
+                item {
+                    CollapsibleSettingsSection("Analógico", accent) {
                         ToggleRow(
                             "DualShock (analógicos)",
                             "Controle analógico com vibração quando o jogo suporta.",

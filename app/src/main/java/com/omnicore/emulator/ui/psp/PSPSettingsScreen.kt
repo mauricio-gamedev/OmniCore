@@ -3,7 +3,6 @@ package com.omnicore.emulator.ui.psp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -24,12 +23,12 @@ import com.omnicore.emulator.core.psp.PSPSmartProfile
 import com.omnicore.emulator.model.ConsoleSystem
 import com.omnicore.emulator.settings.PSPSettings
 import com.omnicore.emulator.ui.components.ChoiceRow
+import com.omnicore.emulator.ui.components.CollapsibleSettingsSection
 import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.SectionNote
 import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.ui.components.SystemSettingsTabs
-import com.omnicore.emulator.emulation.PSPGamepadOverlayView
 import com.omnicore.emulator.ui.components.ToggleRow
 import com.omnicore.emulator.ui.components.TouchControlsPreview
 import com.omnicore.emulator.ui.touch.TouchEditorActivity
@@ -56,7 +55,6 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
     var smartOpacity by remember { mutableStateOf(PSPSettings.smartOpacity(context)) }
     var floating by remember { mutableStateOf(PSPSettings.analogFloating(context)) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var previewRefresh by remember { mutableIntStateOf(0) }
 
     fun saveCustom(next: PSPSettings.Config) {
         PSPSettings.saveCustomConfig(context, next)
@@ -69,7 +67,6 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
     ) {
         opacity = PSPSettings.controlOpacity(context)
         size = PSPSettings.controlSize(context)
-        previewRefresh++
     }
 
     SettingsPage(
@@ -238,13 +235,6 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                     SettingsSection("Controles touch", accent) {
                     TouchControlsPreview(
                         accent = accent,
-                        refreshKey = floating,
-                        refreshTrigger = previewRefresh,
-                        factory = { ctx -> PSPGamepadOverlayView(ctx, previewMode = true) },
-                        update = { view ->
-                            (view as PSPGamepadOverlayView)
-                                .applyControlSettings(opacity, size, smartOpacity)
-                        },
                         onEditFullscreen = {
                             touchEditor.launch(
                                 TouchEditorActivity.intent(context, ConsoleSystem.PSP)
@@ -259,6 +249,11 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                         size = it
                         PSPSettings.saveControlSize(context, it)
                     }
+                    }
+                }
+
+                item {
+                    CollapsibleSettingsSection("Analógico", accent) {
                     PercentSlider("Zona morta do analógico", deadzone, 0, 40, 2, accent) {
                         deadzone = it
                         PSPSettings.saveAnalogDeadzone(context, it)
@@ -267,6 +262,20 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                         sensitivity = it
                         PSPSettings.saveAnalogSensitivity(context, it)
                     }
+                    ToggleRow(
+                        "Analógico flutuante",
+                        "Nasce onde o polegar toca e segue o dedo. Desligado = fixo na posição do layout.",
+                        floating,
+                        accent = accent
+                    ) {
+                        floating = it
+                        PSPSettings.saveAnalogFloating(context, it)
+                    }
+                    }
+                }
+
+                item {
+                    CollapsibleSettingsSection("Comportamento", accent) {
                     PercentSlider("Vibração ao tocar", vibration, 0, 100, 10, accent) {
                         vibration = it
                         PSPSettings.saveVibrationIntensity(context, it)
@@ -279,15 +288,6 @@ fun PSPSettingsScreen(onBack: () -> Unit) {
                     ) {
                         smartOpacity = it
                         PSPSettings.saveSmartOpacity(context, it)
-                    }
-                    ToggleRow(
-                        "Analógico flutuante",
-                        "Nasce onde o polegar toca e segue o dedo. Desligado = fixo na posição do layout.",
-                        floating,
-                        accent = accent
-                    ) {
-                        floating = it
-                        PSPSettings.saveAnalogFloating(context, it)
                     }
                     }
                 }

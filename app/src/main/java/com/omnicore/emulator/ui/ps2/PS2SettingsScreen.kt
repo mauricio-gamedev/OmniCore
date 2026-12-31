@@ -33,11 +33,11 @@ import com.omnicore.emulator.settings.PS2BiosManager
 import com.omnicore.emulator.settings.PS2InputSettings
 import com.omnicore.emulator.settings.PS2Settings
 import com.omnicore.emulator.model.ConsoleSystem
+import com.omnicore.emulator.ui.components.CollapsibleSettingsSection
 import com.omnicore.emulator.ui.components.SectionNote
 import com.omnicore.emulator.ui.components.SettingsPage
 import com.omnicore.emulator.ui.components.SettingsSection
 import com.omnicore.emulator.ui.components.SystemSettingsTabs
-import com.omnicore.emulator.emulation.PS2GamepadOverlayView
 import com.omnicore.emulator.ui.components.PercentSlider
 import com.omnicore.emulator.ui.components.ToggleRow
 import com.omnicore.emulator.ui.components.TouchControlsPreview
@@ -66,7 +66,6 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
         )
     }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var previewRefresh by remember { mutableIntStateOf(0) }
 
     val biosPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) bios = PS2BiosManager.save(context, uri)
@@ -91,7 +90,6 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
         ActivityResultContracts.StartActivityForResult()
     ) {
         input = PS2InputSettings.resolve(context)
-        previewRefresh++
     }
 
     SettingsPage(
@@ -294,30 +292,12 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                     SettingsSection("Controles touch", accent) {
                     TouchControlsPreview(
                         accent = accent,
-                        refreshKey = input,
-                        refreshTrigger = previewRefresh,
-                        factory = { ctx ->
-                            PS2GamepadOverlayView(ctx, input, { _, _ -> }, { _, _ -> })
-                        },
                         onEditFullscreen = {
                             touchEditor.launch(
                                 TouchEditorActivity.intent(context, ConsoleSystem.PLAYSTATION_2)
                             )
                         }
                     )
-                    Text(
-                        "Controles DualShock 2 completos com multitouch.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(PS2InputSettings.OverlayPreset.entries) { preset ->
-                            FilterChip(
-                                selected = input.overlayPreset == preset,
-                                onClick = { saveInput(input.copy(overlayPreset = preset)) },
-                                label = { Text(preset.label) }
-                            )
-                        }
-                    }
                     PercentSlider(
                         title = "Opacidade geral",
                         value = (input.touchOpacity * 100).toInt().coerceIn(22, 100),
@@ -338,8 +318,23 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                     ) { value ->
                         saveInput(input.copy(touchScale = (value / 100f).coerceIn(0.70f, 1.30f)))
                     }
-                    ToggleRow("Fade automático", "Reduz o overlay quando ele está ocioso.", input.dynamicOpacity, accent) {
-                        saveInput(input.copy(dynamicOpacity = it))
+                    }
+                }
+
+                item {
+                    CollapsibleSettingsSection("Botões e layout", accent) {
+                    Text(
+                        "Controles DualShock 2 completos com multitouch.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(PS2InputSettings.OverlayPreset.entries) { preset ->
+                            FilterChip(
+                                selected = input.overlayPreset == preset,
+                                onClick = { saveInput(input.copy(overlayPreset = preset)) },
+                                label = { Text(preset.label) }
+                            )
+                        }
                     }
                     ToggleRow("Mostrar D-pad", "Oculta apenas as setas virtuais.", input.showDpad, accent) {
                         saveInput(input.copy(showDpad = it))
@@ -350,14 +345,11 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                     ToggleRow("Mostrar L3/R3", "Exibe os cliques dos dois analógicos como botões separados.", input.showL3R3, accent) {
                         saveInput(input.copy(showL3R3 = it))
                     }
-                    ToggleRow("Resposta tátil", "Vibração curta ao capturar um controle virtual.", input.haptics, accent) {
-                        saveInput(input.copy(haptics = it))
-                    }
                     }
                 }
 
                 item {
-                    SettingsSection("Analógico", accent) {
+                    CollapsibleSettingsSection("Analógico", accent) {
                     ToggleRow(
                         "Precisão radial",
                         "Deadzone radial com controle fino no centro e 100% de alcance na borda.",
@@ -385,6 +377,17 @@ fun PS2SettingsScreen(onBack: () -> Unit) {
                             onClick = { saveInput(input.copy(analogSensitivity = (input.analogSensitivity + 0.05f).coerceAtMost(1.30f))) },
                             label = { Text("Sens. +") }
                         )
+                    }
+                    }
+                }
+
+                item {
+                    CollapsibleSettingsSection("Comportamento", accent) {
+                    ToggleRow("Fade automático", "Reduz o overlay quando ele está ocioso.", input.dynamicOpacity, accent) {
+                        saveInput(input.copy(dynamicOpacity = it))
+                    }
+                    ToggleRow("Resposta tátil", "Vibração curta ao capturar um controle virtual.", input.haptics, accent) {
+                        saveInput(input.copy(haptics = it))
                     }
                     }
                 }

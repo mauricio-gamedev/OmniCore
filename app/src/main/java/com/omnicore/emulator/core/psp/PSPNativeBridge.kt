@@ -51,7 +51,8 @@ object PSPNativeBridge {
         systemDir: String,
         saveDir: String,
         internalResolution: Int = 1,
-        coreOptions: String = ""
+        coreOptions: String = "",
+        surfaceGeneration: Long
     ): StartResult {
         if (!runtimeLoaded) {
             return StartResult(0L, "Runtime PSP indisponível neste pacote.")
@@ -68,7 +69,7 @@ object PSPNativeBridge {
         val generation = try {
             nativeStart(
                 surface, romPath, systemDir, saveDir,
-                internalResolution.coerceIn(1, 2), coreOptions
+                internalResolution.coerceIn(1, 2), coreOptions, surfaceGeneration
             )
         } catch (error: Throwable) {
             val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
@@ -90,25 +91,66 @@ object PSPNativeBridge {
         systemDir: String,
         saveDir: String,
         internalResolution: Int = 1,
-        coreOptions: String = ""
+        coreOptions: String = "",
+        surfaceGeneration: Long
     ): Long = startSession(
-        surface, romPath, systemDir, saveDir, internalResolution, coreOptions
+        surface, romPath, systemDir, saveDir, internalResolution, coreOptions, surfaceGeneration
     ).generation
+
+    /**
+     * Structured result of the asynchronous native EGL surface attach.
+     */
+    enum class AttachState(val code: Int) {
+        IDLE(0),
+        PENDING(1),
+        ATTACHED(2),
+        FAILED(3),
+        DETACHED(4);
+
+        companion object {
+            fun fromCode(code: Int): AttachState =
+                entries.firstOrNull { it.code == code } ?: IDLE
+        }
+    }
+
+    data class AttachStatus(
+        val state: AttachState,
+        val surfaceGeneration: Long,
+        val eglError: Int,
+        val error: String
+    )
 
     /**
      * Queues a new Android surface for the running session (returning
      * from the cheat.db picker, minimizing, ...). The core, EGL context
      * and game state survive; only the EGL window surface is swapped.
      */
-    fun attachSurface(surface: Surface, generation: Long): Boolean =
+    fun attachSurface(surface: Surface, generation: Long, surfaceGeneration: Long): Boolean =
         runtimeLoaded && generation != 0L && surface.isValid &&
-            runCatching { nativeAttachSurface(surface, generation) }
+            runCatching { nativeAttachSurface(surface, generation, surfaceGeneration) }
                 .getOrDefault(false)
 
+    fun attachStatus(generation: Long): AttachStatus {
+        if (!runtimeLoaded || generation == 0L) {
+            return AttachStatus(AttachState.IDLE, 0L, 0, "")
+        }
+        val raw = runCatching { nativeAttachStatus(generation) }.getOrDefault("")
+        val parts = raw.split('|', limit = 4)
+        if (parts.size < 3) {
+            return AttachStatus(AttachState.IDLE, 0L, 0, "")
+        }
+        return AttachStatus(
+            state = AttachState.fromCode(parts[0].toIntOrNull() ?: 0),
+            surfaceGeneration = parts[1].toLongOrNull() ?: 0L,
+            eglError = parts[2].toIntOrNull(16) ?: 0,
+            error = parts.getOrNull(3).orEmpty()
+        )
+    }
+
     /** Queues surface detach; the session stays alive, paused. */
-    fun detachSurface(generation: Long) {
+    fun detachSurface(generation: Long, surfaceGeneration: Long) {
         if (runtimeLoaded && generation != 0L) {
-            runCatching { nativeDetachSurface(generation) }
+            runCatching { nativeDetachSurface(generation, surfaceGeneration) }
         }
     }
 
@@ -261,10 +303,11 @@ object PSPNativeBridge {
     private external fun nativeRuntimeInfo(): String
     private external fun nativeStart(
         surface: Surface, romPath: String, systemDir: String, saveDir: String,
-        internalResolution: Int, coreOptions: String
+        internalResolution: Int, coreOptions: String, surfaceGeneration: Long
     ): Long
-    private external fun nativeAttachSurface(surface: Surface, generation: Long): Boolean
-    private external fun nativeDetachSurface(generation: Long)
+    private external fun nativeAttachSurface(surface: Surface, generation: Long, surfaceGeneration: Long): Boolean
+    private external fun nativeAttachStatus(generation: Long): String
+    private external fun nativeDetachSurface(generation: Long, surfaceGeneration: Long)
     private external fun nativeUpdateCoreOptions(generation: Long, coreOptions: String)
     private external fun nativePerfStats(): String
     private external fun nativeStop(generation: Long)

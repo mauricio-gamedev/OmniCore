@@ -2,6 +2,7 @@ package com.omnicore.emulator.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +37,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -204,6 +209,65 @@ fun SettingsSection(
                 Text(subtitle, color = OmniTextSoft, style = MaterialTheme.typography.bodySmall)
             }
             content()
+        }
+    }
+}
+
+/**
+ * Expandable settings section card using local remembered state only
+ * (no persistence key).
+ */
+@Composable
+fun CollapsibleSettingsSection(
+    title: String,
+    accent: Color,
+    subtitle: String? = null,
+    initiallyExpanded: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = OmniSurface),
+        shape = RoundedCornerShape(26.dp)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(Modifier.size(width = 5.dp, height = 22.dp).clip(RoundedCornerShape(3.dp)).background(accent))
+                    Column {
+                        Text(title, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+                        if (subtitle != null && !expanded) {
+                            Text(subtitle, color = OmniTextSoft, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                Text(
+                    if (expanded) "▴" else "▾",
+                    color = accent,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (expanded) {
+                if (subtitle != null) {
+                    Text(subtitle, color = OmniTextSoft, style = MaterialTheme.typography.bodySmall)
+                }
+                content()
+            }
         }
     }
 }
